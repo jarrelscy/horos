@@ -141,4 +141,76 @@ typedef struct {
     uint32_t parallelProjection;// 1 = orthographic/parallel, 0 = perspective
 } Horos3DRaycastUniforms;
 
+// ============================================================================
+// Phase 3: MPR, CPR & Gantry-Tilt Compute Uniforms
+// ============================================================================
+
+HOROS_ENUM(uint32_t, HorosCPRInterpMode) {
+    HorosCPRInterpLinear  = 0,
+    HorosCPRInterpNearest = 1,
+    HorosCPRInterpCubic   = 2,
+};
+
+HOROS_ENUM(uint32_t, HorosCPRProjectMode) {
+    HorosCPRProjectNone  = 0,
+    HorosCPRProjectMIP   = 1,
+    HorosCPRProjectMinIP = 2,
+    HorosCPRProjectMean  = 3,
+};
+
+typedef struct {
+    uint32_t volWidth;
+    uint32_t volHeight;
+    uint32_t volDepth;
+    uint32_t outWidth;
+    uint32_t outHeight;
+    uint32_t slabDepth;         // pixelsDeep (>= 1)
+    uint32_t interpMode;        // HorosCPRInterpMode
+    uint32_t projectMode;       // HorosCPRProjectMode (used by fused kernel)
+    float outOfBoundsValue;
+    float yCenterOffset;        // -(pixelsHigh - 1) / 2.0 for straightened/stretched, 0.0 for oblique
+    float zCenterOffset;        // -(pixelsDeep - 1) / 2.0
+    uint32_t _pad;
+} HorosCPRComputeUniforms;
+
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+    uint32_t depth;
+    uint32_t projectMode;       // HorosCPRProjectMode (1=MIP, 2=MinIP, 3=Mean)
+} HorosSlabProjectUniforms;
+
+typedef struct {
+    uint32_t volWidth;          // W
+    uint32_t volHeight;         // H
+    uint32_t volDepth;          // NZ
+    uint32_t axe;               // 0 = X-reslice (coronal: out W x NZ), 1 = Y-reslice (sagittal: out H x NZ)
+    uint32_t minI;              // Starting slab index along reslice axis
+    uint32_t stackCount;        // maxI - minI
+    int32_t  flipZ;             // 1 if sign > 0 (NZ - 1 - z), 0 if sign <= 0
+    uint32_t _pad;
+} HorosOrthoResliceUniforms;
+
+typedef struct {
+    // Row-major 3x3 affine matrix A and translation T (in double->float or split)
+    // P_out = outOrigConv + (x * outSpacing.x, y * outSpacing.y, 0)
+    // P_in  = A * P_out + T
+    // idx   = (P_in - inOrigConv) / inSpacing
+    simd_float4 matRow0;        // (A00, A01, A02, T0)
+    simd_float4 matRow1;        // (A10, A11, A12, T1)
+    simd_float4 matRow2;        // (A20, A21, A22, T2)
+    simd_float3 outOrigConv;
+    float _pad0;
+    simd_float3 outSpacing;
+    float _pad1;
+    simd_float3 inOrigConv;
+    float _pad2;
+    simd_float3 inSpacing;      // (inSx, inSy, 1000.0)
+    float fillValue;            // minValueOfSeries
+    uint32_t inWidth;
+    uint32_t inHeight;
+    uint32_t outWidth;
+    uint32_t outHeight;
+} HorosGantryTiltUniforms;
+
 #endif /* HOROS_METAL_SHADER_TYPES_H */

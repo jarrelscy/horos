@@ -560,3 +560,308 @@ fragment float4 vr_blit_fragment(
 {
     return colorTex.sample(linearSampler, in.texCoord);
 }
+
+// ============================================================================
+// Phase 3: MPR, CPR & Gantry-Tilt Compute Kernels
+// ============================================================================
+
+static inline float sampleCPRVolume(
+    device const float *vol,
+    float3 p,
+    uint W,
+    uint H,
+    uint D,
+    float oob,
+    uint interpMode)
+{
+    if (interpMode == HorosCPRInterpNearest) {
+        int rx = int(p.x + 0.5f);
+        int ry = int(p.y + 0.5f);
+        int rz = int(p.z + 0.5f);
+        if (rx < 0 || ry < 0 || rz < 0 ||
+            rx >= int(W) || ry >= int(H) || rz >= int(D)) {
+            return oob;
+        }
+        ulong idx = ulong(rz) * ulong(W) * ulong(H) + ulong(ry) * ulong(W) + ulong(rx);
+        return vol[idx];
+    }
+
+    if (interpMode == HorosCPRInterpCubic) {
+        int fx = int(floor(p.x));
+        int fy = int(floor(p.y));
+        int fz = int(floor(p.z));
+
+        float tx = p.x - float(fx);
+        float ty = p.y - float(fy);
+        float tz = p.z - float(fz);
+
+        float tx2 = tx * tx;
+        float tx3 = tx2 * tx;
+        float ty2 = ty * ty;
+        float ty3 = ty2 * ty;
+        float tz2 = tz * tz;
+        float tz3 = tz2 * tz;
+
+        float wx[4] = {
+            0.5f * (-tx + 2.0f * tx2 - tx3),
+            0.5f * (2.0f - 5.0f * tx2 + 3.0f * tx3),
+            0.5f * (tx + 4.0f * tx2 - 3.0f * tx3),
+            0.5f * (-tx2 + tx3)
+        };
+        float wy[4] = {
+            0.5f * (-ty + 2.0f * ty2 - ty3),
+            0.5f * (2.0f - 5.0f * ty2 + 3.0f * ty3),
+            0.5f * (ty + 4.0f * ty2 - 3.0f * ty3),
+            0.5f * (-ty2 + ty3)
+        };
+        float wz[4] = {
+            0.5f * (-tz + 2.0f * tz2 - tz3),
+            0.5f * (2.0f - 5.0f * tz2 + 3.0f * tz3),
+            0.5f * (tz + 4.0f * tz2 - 3.0f * tz3),
+            0.5f * (-tz2 + tz3)
+        };
+
+        ulong strideY = ulong(W);
+        ulong strideZ = ulong(W) * ulong(H);
+
+        float accZ = 0.0f;
+        for (int k = 0; k < 4; ++k) {
+            int sz = fz + k - 1;
+            bool zValid = (sz >= 0 && sz < int(D));
+            float accY = 0.0f;
+            for (int j = 0; j < 4; ++j) {
+                int sy = fy + j - 1;
+                bool yzValid = zValid && (sy >= 0 && sy < int(H));
+                ulong rowBase = yzValid ? (ulong(sz) * strideZ + ulong(sy) * strideY) : 0ul;
+                float accX = 0.0f;
+                for (int i = 0; i < 4; ++i) {
+                    int sx = fx + i - 1;
+                    float tap = (yzValid && sx >= 0 && sx < int(W)) ? vol[rowBase + ulong(sx)] : oob;
+                    accX += wx[i] * tap;
+                }
+                accY += wy[j] * accX;
+            }
+            accZ += wz[k] * accY;
+        }
+        return accZ;
+    }
+
+    // Default: HorosCPRInterpLinear (0)
+    // Matches CPRVolumeDataLinearInterpolatedFloatAtVolumeCoordinate (truncation toward zero)
+    int fx = int(p.x);
+    int fy = int(p.y);
+    int fz = int(p.z);
+    if (fx < 0 || fy < 0 || fz < 0 ||
+        fx + 1 >= int(W) || fy + 1 >= int(H) || fz + 1 >= int(D)) {
+        return oob;
+    }
+
+    float xd = p.x - float(fx);
+    float yd = p.y - float(fy);
+    float zd = p.z - float(fz);
+
+    ulong strideY = ulong(W);
+    ulong strideZ = ulong(W) * ulong(H);
+    ulong idx000 = ulong(fz) * strideZ + ulong(fy) * strideY + ulong(fx);
+
+    float c000 = vol[idx000];
+    float c100 = vol[idx000 + 1ul];
+    float c010 = vol[idx000 + strideY];
+    float c110 = vol[idx000 + strideY + 1ul];
+    float c001 = vol[idx000 + strideZ];
+    float c101 = vol[idx000 + strideZ + 1ul];
+    float c011 = vol[idx000 + strideZ + strideY];
+    float c111 = vol[idx000 + strideZ + strideY + 1ul];
+
+    float c00 = c000 * (1.0f - xd) + c100 * xd;
+    float c10 = c010 * (1.0f - xd) + c110 * xd;
+    float c01 = c001 * (1.0f - xd) + c101 * xd;
+    float c11 = c011 * (1.0f - xd) + c111 * xd;
+
+    float c0 = c00 * (1.0f - yd) + c10 * yd;
+    float c1 = c01 * (1.0f - yd) + c11 * yd;
+
+    return c0 * (1.0f - zd) + c1 * zd;
+}
+
+kernel void cpr_fill_and_project_kernel(
+    device const float *vol [[buffer(0)]],
+    device const float *baseVecs [[buffer(1)]],
+    device const float *rowNorms [[buffer(2)]],
+    device const float *slabNorms [[buffer(3)]],
+    device float *outBuf [[buffer(4)]],
+    constant HorosCPRComputeUniforms &u [[buffer(5)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= u.outWidth || gid.y >= u.outHeight) {
+        return;
+    }
+
+    uint x = gid.x;
+    uint y = gid.y;
+    ulong vecIdx = ulong(x) * 3ul;
+
+    float3 base = float3(baseVecs[vecIdx], baseVecs[vecIdx + 1ul], baseVecs[vecIdx + 2ul]);
+    float3 rNorm = float3(rowNorms[vecIdx], rowNorms[vecIdx + 1ul], rowNorms[vecIdx + 2ul]);
+    float3 sNorm = float3(slabNorms[vecIdx], slabNorms[vecIdx + 1ul], slabNorms[vecIdx + 2ul]);
+
+    float3 rowPos = base + rNorm * (float(y) + u.yCenterOffset);
+    uint slabDepth = max(u.slabDepth, 1u);
+    ulong sliceStride = ulong(u.outWidth) * ulong(u.outHeight);
+    ulong pixelOffset = ulong(y) * ulong(u.outWidth) + ulong(x);
+
+    if (u.projectMode == HorosCPRProjectNone) {
+        for (uint z = 0u; z < slabDepth; ++z) {
+            float3 p = rowPos + sNorm * (float(z) + u.zCenterOffset);
+            float val = sampleCPRVolume(vol, p, u.volWidth, u.volHeight, u.volDepth,
+                                        u.outOfBoundsValue, u.interpMode);
+            outBuf[ulong(z) * sliceStride + pixelOffset] = val;
+        }
+    } else if (u.projectMode == HorosCPRProjectMIP) {
+        float acc = 0.0f;
+        for (uint z = 0u; z < slabDepth; ++z) {
+            float3 p = rowPos + sNorm * (float(z) + u.zCenterOffset);
+            float val = sampleCPRVolume(vol, p, u.volWidth, u.volHeight, u.volDepth,
+                                        u.outOfBoundsValue, u.interpMode);
+            acc = (z == 0u) ? val : max(acc, val);
+        }
+        outBuf[pixelOffset] = acc;
+    } else if (u.projectMode == HorosCPRProjectMinIP) {
+        float acc = 0.0f;
+        for (uint z = 0u; z < slabDepth; ++z) {
+            float3 p = rowPos + sNorm * (float(z) + u.zCenterOffset);
+            float val = sampleCPRVolume(vol, p, u.volWidth, u.volHeight, u.volDepth,
+                                        u.outOfBoundsValue, u.interpMode);
+            acc = (z == 0u) ? val : min(acc, val);
+        }
+        outBuf[pixelOffset] = acc;
+    } else { // HorosCPRProjectMean
+        float sum = 0.0f;
+        for (uint z = 0u; z < slabDepth; ++z) {
+            float3 p = rowPos + sNorm * (float(z) + u.zCenterOffset);
+            sum += sampleCPRVolume(vol, p, u.volWidth, u.volHeight, u.volDepth,
+                                   u.outOfBoundsValue, u.interpMode);
+        }
+        outBuf[pixelOffset] = sum / float(slabDepth);
+    }
+}
+
+kernel void cpr_project_slab_kernel(
+    device const float *slab [[buffer(0)]],
+    device float *outBuf [[buffer(1)]],
+    constant HorosSlabProjectUniforms &u [[buffer(2)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= u.width || gid.y >= u.height) {
+        return;
+    }
+
+    uint depth = max(u.depth, 1u);
+    ulong sliceStride = ulong(u.width) * ulong(u.height);
+    ulong pixelOffset = ulong(gid.y) * ulong(u.width) + ulong(gid.x);
+
+    if (u.projectMode == HorosCPRProjectMIP) {
+        float acc = slab[pixelOffset];
+        for (uint z = 1u; z < depth; ++z) {
+            acc = max(acc, slab[ulong(z) * sliceStride + pixelOffset]);
+        }
+        outBuf[pixelOffset] = acc;
+    } else if (u.projectMode == HorosCPRProjectMinIP) {
+        float acc = slab[pixelOffset];
+        for (uint z = 1u; z < depth; ++z) {
+            acc = min(acc, slab[ulong(z) * sliceStride + pixelOffset]);
+        }
+        outBuf[pixelOffset] = acc;
+    } else { // HorosCPRProjectMean
+        float sum = 0.0f;
+        for (uint z = 0u; z < depth; ++z) {
+            sum += slab[ulong(z) * sliceStride + pixelOffset];
+        }
+        outBuf[pixelOffset] = sum / float(depth);
+    }
+}
+
+kernel void mpr_ortho_reslice_kernel(
+    device const float *vol [[buffer(0)]],
+    device float *outSlices [[buffer(1)]],
+    constant HorosOrthoResliceUniforms &u [[buffer(2)]],
+    uint3 gid [[thread_position_in_grid]])
+{
+    uint outW = (u.axe == 0u) ? u.volWidth : u.volHeight;
+    uint outH = u.volDepth;
+    if (gid.x >= outW || gid.y >= outH || gid.z >= u.stackCount) {
+        return;
+    }
+
+    uint i = u.minI + gid.z;
+    uint srcZ = (u.flipZ != 0) ? (u.volDepth - 1u - gid.y) : gid.y;
+
+    ulong volStrideY = ulong(u.volWidth);
+    ulong volStrideZ = ulong(u.volWidth) * ulong(u.volHeight);
+
+    float val;
+    if (u.axe == 0u) {
+        // Coronal: outW = volWidth, outH = volDepth
+        val = vol[ulong(srcZ) * volStrideZ + ulong(i) * volStrideY + ulong(gid.x)];
+    } else {
+        // Sagittal: outW = volHeight, outH = volDepth
+        val = vol[ulong(srcZ) * volStrideZ + ulong(gid.x) * volStrideY + ulong(i)];
+    }
+
+    ulong outSliceStride = ulong(outW) * ulong(outH);
+    outSlices[ulong(gid.z) * outSliceStride + ulong(gid.y) * ulong(outW) + ulong(gid.x)] = val;
+}
+
+kernel void gantry_tilt_resample_kernel(
+    device const float *inSlice [[buffer(0)]],
+    device float *outSlice [[buffer(1)]],
+    constant HorosGantryTiltUniforms &u [[buffer(2)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= u.outWidth || gid.y >= u.outHeight) {
+        return;
+    }
+
+    ulong outIdx = ulong(gid.y) * ulong(u.outWidth) + ulong(gid.x);
+    if (u.inWidth == 0u || u.inHeight == 0u) {
+        outSlice[outIdx] = u.fillValue;
+        return;
+    }
+
+    float3 pOut = u.outOrigConv + float3(float(gid.x) * u.outSpacing.x,
+                                         float(gid.y) * u.outSpacing.y,
+                                         0.0f);
+    float3 pIn = float3(
+        dot(u.matRow0.xyz, pOut) + u.matRow0.w,
+        dot(u.matRow1.xyz, pOut) + u.matRow1.w,
+        dot(u.matRow2.xyz, pOut) + u.matRow2.w);
+    float3 idx = (pIn - u.inOrigConv) / u.inSpacing;
+
+    // Match ITK 5.x LinearInterpolateImageFunction centered-pixel bounds [-0.5, size - 0.5]
+    if (idx.x < -0.5f || idx.y < -0.5f || idx.z < -0.5f ||
+        idx.x >= float(u.inWidth) - 0.5f || idx.y >= float(u.inHeight) - 0.5f || idx.z >= 1.5f) {
+        outSlice[outIdx] = u.fillValue;
+        return;
+    }
+
+    float cx = clamp(idx.x, 0.0f, float(u.inWidth - 1u));
+    float cy = clamp(idx.y, 0.0f, float(u.inHeight - 1u));
+    uint ix0 = uint(floor(cx));
+    uint iy0 = uint(floor(cy));
+    uint ix1 = min(ix0 + 1u, u.inWidth - 1u);
+    uint iy1 = min(iy0 + 1u, u.inHeight - 1u);
+
+    float fx = cx - float(ix0);
+    float fy = cy - float(iy0);
+
+    ulong row0 = ulong(iy0) * ulong(u.inWidth);
+    ulong row1 = ulong(iy1) * ulong(u.inWidth);
+    float v00 = inSlice[row0 + ulong(ix0)];
+    float v10 = inSlice[row0 + ulong(ix1)];
+    float v01 = inSlice[row1 + ulong(ix0)];
+    float v11 = inSlice[row1 + ulong(ix1)];
+
+    float v0 = v00 * (1.0f - fx) + v10 * fx;
+    float v1 = v01 * (1.0f - fx) + v11 * fx;
+    outSlice[outIdx] = v0 * (1.0f - fy) + v1 * fy;
+}

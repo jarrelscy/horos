@@ -20,6 +20,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)isMetalAvailable;
 + (BOOL)useMetal2DRenderer;
 + (BOOL)useMetal3DRenderer;
++ (BOOL)useMetalComputeReslice;
 
 @property (nonatomic, readonly, retain) id<MTLDevice> device;
 @property (nonatomic, readonly, retain) id<MTLCommandQueue> commandQueue;
@@ -36,6 +37,12 @@ NS_ASSUME_NONNULL_BEGIN
 // 3D Volume Rendering Pipelines
 @property (nonatomic, readonly, retain) id<MTLRenderPipelineState> vrBlitPipeline;
 @property (nonatomic, readonly, retain) id<MTLComputePipelineState> vrRaycastPipeline;
+
+// Phase 3: MPR, CPR & Gantry-Tilt Compute Pipelines
+@property (nonatomic, readonly, retain) id<MTLComputePipelineState> cprFillAndProjectPipeline;
+@property (nonatomic, readonly, retain) id<MTLComputePipelineState> cprProjectSlabPipeline;
+@property (nonatomic, readonly, retain) id<MTLComputePipelineState> mprOrthoReslicePipeline;
+@property (nonatomic, readonly, retain) id<MTLComputePipelineState> gantryTiltResamplePipeline;
 
 // Shared Sampler States
 @property (nonatomic, readonly, retain) id<MTLSamplerState> nearestSampler;

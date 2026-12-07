@@ -28,6 +28,11 @@
     id<MTLRenderPipelineState> _vrBlitPipeline;
     id<MTLComputePipelineState> _vrRaycastPipeline;
 
+    id<MTLComputePipelineState> _cprFillAndProjectPipeline;
+    id<MTLComputePipelineState> _cprProjectSlabPipeline;
+    id<MTLComputePipelineState> _mprOrthoReslicePipeline;
+    id<MTLComputePipelineState> _gantryTiltResamplePipeline;
+
     id<MTLSamplerState> _nearestSampler;
     id<MTLSamplerState> _linearSampler;
     id<MTLSamplerState> _linear3DSampler;
@@ -45,6 +50,10 @@
 @synthesize invert2DPipeline = _invert2DPipeline;
 @synthesize vrBlitPipeline = _vrBlitPipeline;
 @synthesize vrRaycastPipeline = _vrRaycastPipeline;
+@synthesize cprFillAndProjectPipeline = _cprFillAndProjectPipeline;
+@synthesize cprProjectSlabPipeline = _cprProjectSlabPipeline;
+@synthesize mprOrthoReslicePipeline = _mprOrthoReslicePipeline;
+@synthesize gantryTiltResamplePipeline = _gantryTiltResamplePipeline;
 @synthesize nearestSampler = _nearestSampler;
 @synthesize linearSampler = _linearSampler;
 @synthesize linear3DSampler = _linear3DSampler;
@@ -75,7 +84,11 @@
         [[env objectForKey:@"HOROS_DISABLE_METAL_2D"] isEqualToString:@"1"]) {
         return NO;
     }
-    id pref = [[NSUserDefaults standardUserDefaults] objectForKey:@"HorosUseMetal2DRenderer"];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    id pref = [defaults objectForKey:@"UseMetal2DRenderer"];
+    if (pref == nil) {
+        pref = [defaults objectForKey:@"HorosUseMetal2DRenderer"];
+    }
     if (pref != nil) {
         return [pref boolValue];
     }
@@ -92,7 +105,32 @@
         [[env objectForKey:@"HOROS_DISABLE_METAL_3D"] isEqualToString:@"1"]) {
         return NO;
     }
-    id pref = [[NSUserDefaults standardUserDefaults] objectForKey:@"HorosUseMetal3DRenderer"];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    id pref = [defaults objectForKey:@"UseMetal3DRenderer"];
+    if (pref == nil) {
+        pref = [defaults objectForKey:@"HorosUseMetal3DRenderer"];
+    }
+    if (pref != nil) {
+        return [pref boolValue];
+    }
+    return YES;
+}
+
++ (BOOL)useMetalComputeReslice
+{
+    if (![self isMetalAvailable]) {
+        return NO;
+    }
+    NSDictionary<NSString *, NSString *> *env = [[NSProcessInfo processInfo] environment];
+    if ([[env objectForKey:@"HOROS_DISABLE_METAL"] isEqualToString:@"1"] ||
+        [[env objectForKey:@"HOROS_DISABLE_METAL_COMPUTE"] isEqualToString:@"1"]) {
+        return NO;
+    }
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    id pref = [defaults objectForKey:@"UseMetalComputeReslice"];
+    if (pref == nil) {
+        pref = [defaults objectForKey:@"HorosUseMetalComputeReslice"];
+    }
     if (pref != nil) {
         return [pref boolValue];
     }
@@ -142,6 +180,11 @@
     [_linear3DSampler release];
     [_linearSampler release];
     [_nearestSampler release];
+
+    [_gantryTiltResamplePipeline release];
+    [_mprOrthoReslicePipeline release];
+    [_cprProjectSlabPipeline release];
+    [_cprFillAndProjectPipeline release];
 
     [_vrRaycastPipeline release];
     [_vrBlitPipeline release];
@@ -303,6 +346,22 @@
     return pipeline;
 }
 
+- (nullable id<MTLComputePipelineState>)newComputePipelineWithFunctionName:(NSString *)functionName
+{
+    id<MTLFunction> fn = [_shaderLibrary newFunctionWithName:functionName];
+    if (fn == nil) {
+        NSLog(@"[HorosMetalContext] Missing compute kernel function %@.", functionName);
+        return nil;
+    }
+    NSError *error = nil;
+    id<MTLComputePipelineState> pipeline = [_device newComputePipelineStateWithFunction:fn error:&error];
+    if (pipeline == nil) {
+        NSLog(@"[HorosMetalContext] Failed to build %@ compute pipeline: %@", functionName, error);
+    }
+    [fn release];
+    return pipeline;
+}
+
 - (BOOL)buildPipelines
 {
     void (^standardAlphaBlend)(MTLRenderPipelineColorAttachmentDescriptor *) =
@@ -366,17 +425,11 @@
                                                fragment:@"vr_blit_fragment"
                                          blendingConfig:nil];
 
-    id<MTLFunction> raycastFn = [_shaderLibrary newFunctionWithName:@"vr_raycast_kernel"];
-    if (raycastFn != nil) {
-        NSError *error = nil;
-        _vrRaycastPipeline = [_device newComputePipelineStateWithFunction:raycastFn error:&error];
-        if (_vrRaycastPipeline == nil) {
-            NSLog(@"[HorosMetalContext] Failed to build vr_raycast_kernel compute pipeline: %@", error);
-        }
-        [raycastFn release];
-    } else {
-        NSLog(@"[HorosMetalContext] Missing compute kernel function vr_raycast_kernel.");
-    }
+    _vrRaycastPipeline = [self newComputePipelineWithFunctionName:@"vr_raycast_kernel"];
+    _cprFillAndProjectPipeline = [self newComputePipelineWithFunctionName:@"cpr_fill_and_project_kernel"];
+    _cprProjectSlabPipeline = [self newComputePipelineWithFunctionName:@"cpr_project_slab_kernel"];
+    _mprOrthoReslicePipeline = [self newComputePipelineWithFunctionName:@"mpr_ortho_reslice_kernel"];
+    _gantryTiltResamplePipeline = [self newComputePipelineWithFunctionName:@"gantry_tilt_resample_kernel"];
 
     return (_slice2DPipeline != nil &&
             _slice2DBlendPipeline != nil &&
@@ -385,7 +438,11 @@
             _texturedQuad2DPipeline != nil &&
             _invert2DPipeline != nil &&
             _vrBlitPipeline != nil &&
-            _vrRaycastPipeline != nil);
+            _vrRaycastPipeline != nil &&
+            _cprFillAndProjectPipeline != nil &&
+            _cprProjectSlabPipeline != nil &&
+            _mprOrthoReslicePipeline != nil &&
+            _gantryTiltResamplePipeline != nil);
 }
 
 - (nullable id<MTLSamplerState>)newSamplerWithFilter:(MTLSamplerMinMagFilter)filter

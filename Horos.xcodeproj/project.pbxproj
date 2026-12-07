@@ -856,6 +856,7 @@
 		BB2233445566778899000101 /* HorosMetalContext.mm in Sources */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000201 /* HorosMetalContext.mm */; settings = {COMPILER_FLAGS = "-std=c++17"; }; };
 		BB2233445566778899000102 /* HorosMetal2DRenderer.mm in Sources */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000202 /* HorosMetal2DRenderer.mm */; settings = {COMPILER_FLAGS = "-std=c++17"; }; };
 		BB2233445566778899000103 /* HorosMetal3DRenderer.mm in Sources */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000203 /* HorosMetal3DRenderer.mm */; settings = {COMPILER_FLAGS = "-std=c++17"; }; };
+		BB2233445566778899000108 /* HorosMetalCompute.mm in Sources */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000208 /* HorosMetalCompute.mm */; settings = {COMPILER_FLAGS = "-std=c++17"; }; };
 		BB2233445566778899000104 /* HorosMetalShaders.metal in Resources */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000204 /* HorosMetalShaders.metal */; };
 		BB2233445566778899000105 /* HorosMetalShaderTypes.h in Resources */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000205 /* HorosMetalShaderTypes.h */; };
 		BB2233445566778899000106 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000206 /* Metal.framework */; };
@@ -4107,6 +4108,7 @@
 		BB2233445566778899000201 /* HorosMetalContext.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = Metal/HorosMetalContext.mm; sourceTree = "<group>"; };
 		BB2233445566778899000202 /* HorosMetal2DRenderer.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = Metal/HorosMetal2DRenderer.mm; sourceTree = "<group>"; };
 		BB2233445566778899000203 /* HorosMetal3DRenderer.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = Metal/HorosMetal3DRenderer.mm; sourceTree = "<group>"; };
+		BB2233445566778899000208 /* HorosMetalCompute.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = Metal/HorosMetalCompute.mm; sourceTree = "<group>"; };
 		BB2233445566778899000204 /* HorosMetalShaders.metal */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; path = Metal/HorosMetalShaders.metal; sourceTree = "<group>"; };
 		BB2233445566778899000205 /* HorosMetalShaderTypes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Metal/HorosMetalShaderTypes.h; sourceTree = "<group>"; };
 		BB2233445566778899000206 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
@@ -7604,6 +7606,7 @@
 				BB2233445566778899000201 /* HorosMetalContext.mm */,
 				BB2233445566778899000202 /* HorosMetal2DRenderer.mm */,
 				BB2233445566778899000203 /* HorosMetal3DRenderer.mm */,
+				BB2233445566778899000208 /* HorosMetalCompute.mm */,
 				BB2233445566778899000204 /* HorosMetalShaders.metal */,
 				BB2233445566778899000205 /* HorosMetalShaderTypes.h */,
 			);
@@ -11360,6 +11363,7 @@
 				BB2233445566778899000101 /* HorosMetalContext.mm in Sources */,
 				BB2233445566778899000102 /* HorosMetal2DRenderer.mm in Sources */,
 				BB2233445566778899000103 /* HorosMetal3DRenderer.mm in Sources */,
+				BB2233445566778899000108 /* HorosMetalCompute.mm in Sources */,
 				AB10FAAE11293378009EB238 /* N2Debug.mm in Sources */,
 				AB10FAB011293378009EB238 /* N2Operators.mm in Sources */,
 				AB10FAB211293378009EB238 /* N2MinMax.mm in Sources */,
