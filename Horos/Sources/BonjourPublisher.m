@@ -70,6 +70,7 @@ extern const char *GetPrivateIP(void);
 @interface O2DatabaseConnection : N2Connection {
     int _mode, _hdi;
     NSMutableArray* _stack;
+    BOOL _authenticated;
 }
 
 @end
@@ -272,6 +273,8 @@ extern const char *GetPrivateIP(void);
     if ((self = [super initWithAddress:address port:port tls:tlsFlag is:is os:os])) {
         //		[self setCloseOnRemoteClose:YES];
         _stack = [[NSMutableArray alloc] init];
+        // Authenticated only if no password is configured; otherwise PASWD must succeed first.
+        _authenticated = (NSUserDefaults.bonjourSharingPassword.length == 0);
     }
     
     return self;
@@ -349,6 +352,14 @@ static NSString* const O2NotEnoughData = @"O2NotEnoughData";
             
             if (_mode == NONE)
                 [self close];
+        }
+
+        // Enforce authentication state before dispatching any privileged command
+        if (!_authenticated && _mode != ISPWD && _mode != PASWD && _mode != VERSI && _mode != DBVER && _mode != NONE && _mode != DONE) {
+            NSLog(@"BonjourPublisher: Rejected unauthenticated command %d from %@", (int)_mode, self.address);
+            _mode = DONE;
+            [self close];
+            return;
         }
         
         switch (_mode) {
@@ -599,7 +610,10 @@ static NSString* const O2NotEnoughData = @"O2NotEnoughData";
 - (void)GETDI {
     NSDictionary* dictionary = [NSDictionary dictionaryWithObjectsAndKeys: [[NSUserDefaults standardUserDefaults] stringForKey: @"AETITLE"], @"AETitle", [[NSUserDefaults standardUserDefaults] stringForKey: @"AEPORT"], @"Port", [NSString stringWithFormat: @"%d", [DCMTKStoreSCU sendSyntaxForListenerSyntax: [[NSUserDefaults standardUserDefaults] integerForKey: @"preferredSyntaxForIncoming"]]], @"TransferSyntax", nil];
     
-    [self writeData:[NSMutableData dataWithData: [NSArchiver archivedDataWithRootObject: dictionary]]];
+    NSError *err = nil;
+    NSData *plistData = [NSPropertyListSerialization dataWithPropertyList:dictionary format:NSPropertyListBinaryFormat_v1_0 options:0 error:&err];
+    if (plistData)
+        [self writeData:[NSMutableData dataWithData:plistData]];
     
     _mode = DONE;
 }
@@ -645,9 +659,19 @@ static NSString* const O2NotEnoughData = @"O2NotEnoughData";
     // We read the string
     int val = 0;
     
-    if (!NSUserDefaults.bonjourSharingPassword || [incomingPswd isEqualToString: NSUserDefaults.bonjourSharingPassword])
-    {
+    NSString *expected = NSUserDefaults.bonjourSharingPassword;
+    if (expected.length == 0) {
+        _authenticated = YES;
         val = NSSwapHostIntToBig(1);
+    } else if (incomingPswd.length == expected.length) {
+        const char *a = [incomingPswd UTF8String];
+        const char *b = [expected UTF8String];
+        unsigned char diff = 0;
+        for (size_t i = 0; i < strlen(b); i++) diff |= (unsigned char)(a[i] ^ b[i]);
+        if (diff == 0) {
+            _authenticated = YES;
+            val = NSSwapHostIntToBig(1);
+        }
     }
     
     [self writeData:[NSMutableData dataWithBytes:&val length:sizeof(int)]];
@@ -917,35 +941,46 @@ static NSString* const O2NotEnoughData = @"O2NotEnoughData";
         NSMutableArray* dstPaths = [self _stackedObject];
         if (!dstPaths) [self _stackObject:(dstPaths = [NSMutableArray array])];
         
+        NSString *dbRoot = [[[[[DicomDatabase defaultDatabase] sqlFilePath] stringByDeletingLastPathComponent] stringByStandardizingPath] stringByResolvingSymlinksInPath];
+        if (![dbRoot hasSuffix:@"/"]) dbRoot = [dbRoot stringByAppendingString:@"/"];
+
         while (localPaths.count < noOfFiles)
         {
             NSString* path = [self _stackReadString];
             
-            if( [path UTF8String] [ 0] != '/')
+            if (!path.length || [path hasPrefix:@"/"] || [[path pathComponents] containsObject:@".."])
             {
-                if( [[[path pathComponents] objectAtIndex: 0] isEqualToString:@"ROIs"])
-                {
-                    //It's a ROI !
-                    NSString	*local = [[[DicomDatabase defaultDatabase] sqlFilePath] stringByDeletingLastPathComponent];
-                    
-                    path = [[local stringByAppendingPathComponent:@"/ROIs/"] stringByAppendingPathComponent: [path lastPathComponent]];
-                }
-                else
-                {
-                    
-                    int val = [[path stringByDeletingPathExtension] intValue];
-                    
-                    val /= [BrowserController DefaultFolderSizeForDB];
-                    val++;
-                    val *= [BrowserController DefaultFolderSizeForDB];
-                    
-                    NSString	*local = [[[DicomDatabase defaultDatabase] sqlFilePath] stringByDeletingLastPathComponent];
-                    
-                    path = [[[local stringByAppendingPathComponent:@"/DATABASE.noindex/"] stringByAppendingPathComponent: [NSString stringWithFormat:@"%d", val]] stringByAppendingPathComponent: path];
-                }
+                NSLog(@"BonjourPublisher: Blocked out-of-root DICOM path request: %@", path);
+                _mode = DONE;
+                [self close];
+                return;
+            }
+
+            NSString *resolved = nil;
+            if ([[[path pathComponents] objectAtIndex:0] isEqualToString:@"ROIs"])
+            {
+                NSString *candidate = [[dbRoot stringByAppendingPathComponent:@"ROIs"] stringByAppendingPathComponent:[path lastPathComponent]];
+                resolved = [[candidate stringByStandardizingPath] stringByResolvingSymlinksInPath];
+            }
+            else
+            {
+                int val = [[path stringByDeletingPathExtension] intValue];
+                val /= [BrowserController DefaultFolderSizeForDB];
+                val++;
+                val *= [BrowserController DefaultFolderSizeForDB];
+                NSString *candidate = [[[dbRoot stringByAppendingPathComponent:@"DATABASE.noindex"] stringByAppendingPathComponent:[NSString stringWithFormat:@"%d", val]] stringByAppendingPathComponent:[path lastPathComponent]];
+                resolved = [[candidate stringByStandardizingPath] stringByResolvingSymlinksInPath];
+            }
+
+            if (![resolved hasPrefix:dbRoot])
+            {
+                NSLog(@"BonjourPublisher: Blocked symlink/path escape: %@", resolved);
+                _mode = DONE;
+                [self close];
+                return;
             }
             
-            [localPaths addObject: path];
+            [localPaths addObject: resolved];
             
             //				if([[path pathExtension] isEqualToString:@"zip"])
             //				{

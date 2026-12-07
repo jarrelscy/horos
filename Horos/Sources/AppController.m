@@ -61,6 +61,7 @@
 #import "BLAuthentication.h"
 #import "AppControllerDCMTKCategory.h"
 #import "DefaultsOsiriX.h"
+#import "HorosKeychain.h"
 #import "OrthogonalMPRViewer.h"
 #import "OrthogonalMPRPETCTViewer.h"
 #import "NavigatorView.h"
@@ -2379,17 +2380,7 @@ void exceptionHandler(NSException *exception)
 		
 	if( [[url scheme] isEqualToString: @"osirix"] || [[url scheme] isEqualToString: @"horos"] )
 	{
-		if( [[NSUserDefaults standardUserDefaults] boolForKey: @"httpXMLRPCServer"] == NO)
-		{
-			int result = NSRunInformationalAlertPanel(NSLocalizedString(@"URL scheme", nil), NSLocalizedString(@"Horos URL scheme [horos:// , osirix://] is currently not activated!\r\rShould I activate it now? Restart is necessary.", nil), NSLocalizedString(@"No",nil), NSLocalizedString(@"Activate & Restart",nil), nil);
-			
-			if( result == NSAlertAlternateReturn)
-			{
-				[[NSUserDefaults standardUserDefaults] setBool: YES forKey: @"httpXMLRPCServer"];
-				[[NSUserDefaults standardUserDefaults] synchronize];
-				[[NSApplication sharedApplication] terminate: self];
-			}
-		}
+		// Do NOT enable TCP port 8080 (httpXMLRPCServer) when handling local horos:// URLs.
 		
 		NSString *content = [url resourceSpecifier];
 		
@@ -2450,9 +2441,11 @@ void exceptionHandler(NSException *exception)
 						@try
 						{
                             NSString* value = [param substringFromIndex:separatorRange.location+1];
-                            unichar c = [value characterAtIndex:0];
-                            if ((c == '"' || c == '\'') && [value characterAtIndex:value.length-1] == c)
-                                value = [value substringWithRange:NSMakeRange(1,value.length-2)];
+                            if (value.length >= 2) {
+                                unichar c = [value characterAtIndex:0];
+                                if ((c == '"' || c == '\'') && [value characterAtIndex:value.length-1] == c)
+                                    value = [value substringWithRange:NSMakeRange(1, value.length-2)];
+                            }
 							[urlParameters setObject:value forKey:[param substringToIndex: separatorRange.location]];
 						}
 						@catch (NSException * e)
@@ -2462,10 +2455,24 @@ void exceptionHandler(NSException *exception)
 					}
 				}
 				
-				if( [urlParameters objectForKey: @"methodName"]) // XML-RPC message
+				NSString *methodName = [urlParameters objectForKey:@"methodName"];
+				if( methodName.length) // Restricted URL-scheme dispatch
 				{
-                    NSMutableDictionary* paramDict = [NSMutableDictionary dictionaryWithDictionary:urlParameters];
-                    [XMLRPCServer methodCall:[urlParameters objectForKey:@"methodName"] parameters:paramDict error:NULL];
+                    NSString *lowerMethod = [methodName lowercaseString];
+                    NSString *executeCmd  = [[urlParameters objectForKey:@"execute"] lowercaseString];
+                    // Block destructive / privilege-escalating operations via URL scheme
+                    if ([lowerMethod isEqualToString:@"killosirix"] ||
+                        [lowerMethod isEqualToString:@"opendb"] ||
+                        [lowerMethod isEqualToString:@"opendatabase"] ||
+                        [executeCmd isEqualToString:@"delete"])
+                    {
+                        NSLog(@"Blocked destructive URL-scheme action: method=%@ execute=%@", methodName, executeCmd);
+                    }
+                    else if (XMLRPCServer != nil)
+                    {
+                        NSMutableDictionary* paramDict = [NSMutableDictionary dictionaryWithDictionary:urlParameters];
+                        [XMLRPCServer methodCall:methodName parameters:paramDict error:NULL];
+                    }
 				}
 				
 				if( [urlParameters objectForKey: @"image"])
@@ -2864,8 +2871,8 @@ static BOOL firstCall = YES;
 // Starting with the macOS 26 SDK, NSToolbarItem no longer scales down oversized
 // images: image-based items are laid out at the image's intrinsic size, so a
 // 530-pt Import.pdf fills the whole toolbar.
-static const CGFloat toolbarImageSide = 32;
-static const CGFloat toolbarImageSideTolerance = 36; // leaves the slightly-over-sized icons alone
+static const CGFloat toolbarImageSide = 22;
+static const CGFloat toolbarImageSideTolerance = 24; // fits square icons inside circular Liquid Glass toolbar buttons
 
 // Returns an image that fits a toolbar item. Code replacing the image of an
 // item that is already in a toolbar has to call this itself: the notification
@@ -3004,8 +3011,32 @@ static BOOL initialized = NO;
 				//	}
 				
 				// ** REGISTER DEFAULTS DICTIONARY
+                {
+                    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+                    if (![ud boolForKey:@"HorosNetworkDefaultsMigratedV1"]) {
+                        NSDictionary *persisted = [ud persistentDomainForName:[[NSBundle mainBundle] bundleIdentifier]];
+                        NSString *defaultDBSql = [[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Horos Data"] stringByAppendingPathComponent:@"Database.sql"];
+                        NSString *customDBUrl = [persisted objectForKey:@"DEFAULT_DATABASELOCATIONURL"];
+                        NSString *customDBSql = customDBUrl.length ? [customDBUrl stringByAppendingPathComponent:@"Database.sql"] : nil;
+                        BOOL isUpgradeUser = ([persisted objectForKey:@"STARTCOUNT"] != nil) ||
+                                             [[NSFileManager defaultManager] fileExistsAtPath:defaultDBSql] ||
+                                             (customDBSql && [[NSFileManager defaultManager] fileExistsAtPath:customDBSql]);
+                        if (isUpgradeUser) {
+                            // Preserve legacy ON defaults for existing installations unless explicitly configured.
+                            NSArray *legacyOnKeys = @[ @"STORESCP", @"USESTORESCP", @"activateCGETSCP", @"activateCFINDSCP", @"publishDICOMBonjour", @"searchDICOMBonjour" ];
+                            for (NSString *key in legacyOnKeys) {
+                                if ([persisted objectForKey:key] == nil) {
+                                    [ud setObject:@"1" forKey:key];
+                                }
+                            }
+                        }
+                        [ud setBool:YES forKey:@"HorosNetworkDefaultsMigratedV1"];
+                        [ud synchronize];
+                    }
+                }
                 
 				[[NSUserDefaults standardUserDefaults] registerDefaults: [DefaultsOsiriX getDefaults]];
+                [HorosKeychain migrateAllLegacySecretsFromUserDefaults];
                 
                 
                 if( [BrowserController _currentModifierFlags] & NSCommandKeyMask &&
@@ -5874,27 +5905,55 @@ static NSMutableDictionary* _receivingDict = nil;
 
 - (NSMutableDictionary*) anonymizePreferencesForFeedbackReport:(NSMutableDictionary *)preferences
 {
-    return preferences;
+    NSMutableDictionary *sanitized = [NSMutableDictionary dictionaryWithDictionary:preferences];
+    NSArray *sensitiveKeys = @[
+        @"bonjourPassword", @"WADOPassword", @"password", @"passwordHash",
+        @"TLSPrivateKeyPassword", @"SMTPPassword", @"WebServerPassword"
+    ];
+    for (NSString *key in [sanitized allKeys]) {
+        NSString *lower = [key lowercaseString];
+        if ([sensitiveKeys containsObject:key] ||
+            [lower containsString:@"password"] ||
+            [lower containsString:@"secret"] ||
+            [lower containsString:@"token"]) {
+            [sanitized setObject:@"<REDACTED>" forKey:key];
+        }
+    }
+    // Redact any embedded credentials inside SERVERS dictionaries
+    NSArray *servers = [sanitized objectForKey:@"SERVERS"];
+    if ([servers isKindOfClass:[NSArray class]]) {
+        NSMutableArray *cleanServers = [NSMutableArray arrayWithCapacity:servers.count];
+        for (id entry in servers) {
+            if ([entry isKindOfClass:[NSDictionary class]]) {
+                NSMutableDictionary *d = [NSMutableDictionary dictionaryWithDictionary:entry];
+                [d removeObjectForKey:@"WADOPassword"];
+                [d removeObjectForKey:@"WADOUsername"];
+                [cleanServers addObject:d];
+            }
+        }
+        [sanitized setObject:cleanServers forKey:@"SERVERS"];
+    }
+    return sanitized;
 }
 
 - (NSString*) smtpServerForFeedbackReport
 {
-    return @"smtp.gmail.com";
+    return nil;
 }
 
 - (unsigned int) smtpPortForFeedbackRerport
 {
-    return 465;
+    return 0;
 }
 
 - (NSString*) smtpUsername
 {
-    return @"horoscrashreport@gmail.com";
+    return nil;
 }
 
 - (NSString*) smtpPassword
 {
-    return @"wmN-7eh-47N-AxJ";
+    return nil;
 }
 
 - (NSString*) mailSenderTitle

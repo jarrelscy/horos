@@ -36,6 +36,7 @@
  ============================================================================*/
 
 #import "OSILocationsPreferencePanePref.h"
+#import "HorosKeychain.h"
 #import "N2Debug.h"
 #import "url.h"
 
@@ -452,16 +453,7 @@
 	
 	NSURL *url = [NSURL URLWithString: [baseURL stringByAppendingFormat:@"&studyUID=%@&seriesUID=%@&objectUID=%@&contentType=application/dicom%@", @"1", @"1", @"1", @"&useOrig=true"]];
 	
-	NSLog( @"URL to test: %@", baseURL);
-	
-	@try
-	{
-		[NSURLRequest setAllowsAnyHTTPSCertificate:YES forHost:[url host]];
-	}
-	@catch (NSException * e)
-	{
-		NSLog( @"******* NSURLRequest setAllowsAnyHTTPSCertificate");
-	}
+	NSLog( @"URL to test: %@://%@:%d/%@", protocol, [aServer valueForKey: @"Address"], WADOPort, WADOUrl);
 	
 	NSError *error = nil;
 	[NSData dataWithContentsOfURL: url options: 0 error: &error];
@@ -478,7 +470,7 @@
 	
 	self.WADOPort = [[aServer valueForKey: @"WADOPort"] intValue];
 	self.WADOUrl = [aServer valueForKey: @"WADOUrl"];
-	self.WADOPassword = [aServer valueForKey: @"WADOPassword"];
+	self.WADOPassword = [HorosKeychain wadoPasswordForServerDictionary:aServer];
 	self.WADOUsername = [aServer valueForKey: @"WADOUsername"];
 	self.WADOTransferSyntax = [[aServer valueForKey: @"WADOTransferSyntax"] intValue];
 	self.WADOhttps = [[aServer valueForKey: @"WADOhttps"] intValue];
@@ -505,8 +497,8 @@
             [aServer setObject: WADOUrl forKey: @"WADOUrl"];
         if( WADOUsername)
             [aServer setObject: WADOUsername forKey: @"WADOUsername"];
-        if( WADOPassword)
-            [aServer setObject: WADOPassword forKey: @"WADOPassword"];
+        [HorosKeychain setWadoPassword:WADOPassword forServerDictionary:aServer];
+        [aServer removeObjectForKey:@"WADOPassword"];
 		
 		// disable TLS
 		[aServer setObject:[NSNumber numberWithBool:NO] forKey:@"TLSEnabled"];
@@ -872,7 +864,7 @@
 	if([aServer valueForKey:@"TLSCertificateVerification"])
 		self.TLSCertificateVerification = [[aServer valueForKey:@"TLSCertificateVerification"] intValue];
 	else
-		self.TLSCertificateVerification = IgnorePeerCertificate;
+		self.TLSCertificateVerification = VerifyPeerCertificate;
 		
 	[NSApp beginSheet: TLSSettings
 	   modalForWindow: [[self mainView] window]

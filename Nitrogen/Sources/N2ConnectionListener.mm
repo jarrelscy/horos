@@ -145,6 +145,10 @@ static void accept(CFSocketRef socket, CFSocketCallBackType type, CFDataRef addr
 }
 
 -(id)initWithPort:(NSInteger)port connectionClass:(Class)classs {
+    return [self initWithPort:port localhostOnly:NO connectionClass:classs];
+}
+
+-(id)initWithPort:(NSInteger)port localhostOnly:(BOOL)localhostOnly connectionClass:(Class)classs {
     
     self = [super init];
     
@@ -170,7 +174,7 @@ static void accept(CFSocketRef socket, CFSocketCallBackType type, CFDataRef addr
 	addr4.sin_len = sizeof(addr4);
 	addr4.sin_family = AF_INET;
 	addr4.sin_port = htons(port);
-	addr4.sin_addr.s_addr = htonl(INADDR_ANY);
+	addr4.sin_addr.s_addr = htonl(localhostOnly ? INADDR_LOOPBACK : INADDR_ANY);
 	NSData *address4 = [NSData dataWithBytes:&addr4 length:sizeof(addr4)];
 	
 	if (kCFSocketSuccess != CFSocketSetAddress(ipv4socket, (CFDataRef)address4)) {
@@ -196,7 +200,7 @@ static void accept(CFSocketRef socket, CFSocketCallBackType type, CFDataRef addr
 	addr6.sin6_len = sizeof(addr6);
 	addr6.sin6_family = AF_INET6;
 	addr6.sin6_port = htons(port);
-	memcpy(&(addr6.sin6_addr), &in6addr_any, sizeof(addr6.sin6_addr));
+	memcpy(&(addr6.sin6_addr), localhostOnly ? &in6addr_loopback : &in6addr_any, sizeof(addr6.sin6_addr));
 	NSData *address6 = [NSData dataWithBytes:&addr6 length:sizeof(addr6)];
 	
 	if (kCFSocketSuccess != CFSocketSetAddress(ipv6socket, (CFDataRef)address6)) {

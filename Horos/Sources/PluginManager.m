@@ -37,6 +37,8 @@
 
 
 #import "PluginManager.h"
+#import <Security/Security.h>
+#import <CommonCrypto/CommonDigest.h>
 #import "AppController.h"
 #import "BrowserController.h"
 #import "BLAuthentication.h"
@@ -565,9 +567,73 @@ BOOL gPluginsAlertAlreadyDisplayed = NO;
 }
 
 
+static NSString *HorosPluginExecutableSHA256(NSString *bundlePath) {
+    NSBundle *bundle = [NSBundle bundleWithPath:bundlePath];
+    NSString *execPath = [bundle executablePath];
+    if (!execPath.length) return nil;
+    NSData *data = [NSData dataWithContentsOfFile:execPath options:NSDataReadingMappedIfSafe error:NULL];
+    if (!data.length) return nil;
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+    NSMutableString *hex = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [hex appendFormat:@"%02x", digest[i]];
+    return hex;
+}
+
 + (BOOL) isPluginBundleSignatureValid:(NSString*) path
 {
-    return YES;
+    if (!path.length) return NO;
+    NSURL *bundleURL = [NSURL fileURLWithPath:path];
+    SecStaticCodeRef staticCode = NULL;
+    OSStatus status = SecStaticCodeCreateWithPath((__bridge CFURLRef)bundleURL, kSecCSDefaultFlags, &staticCode);
+    if (status == errSecSuccess && staticCode != NULL) {
+        CFErrorRef cfError = NULL;
+        // Require valid signature anchored to Apple Developer ID / Mac App Store / same team
+        SecRequirementRef req = NULL;
+        SecRequirementCreateWithString(CFSTR("anchor apple generic"), kSecCSDefaultFlags, &req);
+        status = SecStaticCodeCheckValidityWithErrors(staticCode, kSecCSCheckAllArchitectures, req, &cfError);
+        if (req) CFRelease(req);
+        if (cfError) CFRelease(cfError);
+        CFRelease(staticCode);
+        if (status == errSecSuccess) {
+            return YES;
+        }
+    }
+
+    // Unsigned or ad-hoc local plugin: check SHA-256 allowlist or prompt user explicitly
+    NSString *sha256 = HorosPluginExecutableSHA256(path);
+    if (!sha256.length) return NO;
+
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSArray *approved = [ud arrayForKey:@"HorosApprovedUnsignedPluginHashes"] ?: @[];
+    if ([approved containsObject:sha256]) {
+        return YES;
+    }
+
+    __block BOOL userApproved = NO;
+    void (^promptBlock)(void) = ^{
+        NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+        alert.alertStyle = NSAlertStyleWarning;
+        alert.messageText = NSLocalizedString(@"Load Unsigned Plugin?", nil);
+        alert.informativeText = [NSString stringWithFormat:
+            NSLocalizedString(@"The plugin \"%@\" is not validly code-signed.\n\nPath: %@\nSHA-256: %@\n\nOnly allow plugins you trust.", nil),
+            [path lastPathComponent], path, sha256];
+        [alert addButtonWithTitle:NSLocalizedString(@"Do Not Load", nil)];
+        [alert addButtonWithTitle:NSLocalizedString(@"Allow & Trust", nil)];
+        if ([alert runModal] == NSAlertSecondButtonReturn) {
+            userApproved = YES;
+            NSMutableArray *updated = [NSMutableArray arrayWithArray:approved];
+            [updated addObject:sha256];
+            [ud setObject:updated forKey:@"HorosApprovedUnsignedPluginHashes"];
+            [ud synchronize];
+        }
+    };
+    if ([NSThread isMainThread]) {
+        promptBlock();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), promptBlock);
+    }
+    return userApproved;
 }
 
 

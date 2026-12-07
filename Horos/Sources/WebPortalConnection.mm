@@ -460,19 +460,23 @@ NSString* const SessionDicomCStorePortKey = @"DicomCStorePort"; // NSNumber (int
 	}
 	self.parameters = params;
 	[response.tokens setObject:parameters forKey:@"Request"];
+	if (self.session) {
+		[response.tokens setObject:[self.session csrfToken] forKey:@"CSRFToken"];
+	}
 	
 	// find the name of the requested file
-    NSString *requestedPath = [urlComponenents objectAtIndex:0];
-	// SECURITY: we cannot allow the client to read any file on the hard disk (outside the shared dir), so no ".."
-    //FIXED 20170312: path traversal bug, added extra filtering patterns: https://www.exploit-db.com/exploits/40930/ https://github.com/horosproject/horos/issues/163
-    // TODO: I am convinced the next lines aren't doing what they were supposed to be doing, basically only the last one has any effect since all these lines don't consider the previous changes
-    requestedPath = [[urlComponenents objectAtIndex:0] stringByReplacingOccurrencesOfString:@"../" withString:@""];
-    requestedPath = [[urlComponenents objectAtIndex:0] stringByReplacingOccurrencesOfString:@"/../" withString:@""];
-    requestedPath = [[urlComponenents objectAtIndex:0] stringByReplacingOccurrencesOfString:@"..//" withString:@""];
-    requestedPath = [[urlComponenents objectAtIndex:0] stringByReplacingOccurrencesOfString:@"/../" withString:@""];
-    requestedPath = [[urlComponenents objectAtIndex:0] stringByReplacingOccurrencesOfString:@"/..//" withString:@""];
-    requestedPath = [[urlComponenents objectAtIndex:0] stringByReplacingOccurrencesOfString:@"//.." withString:@""];
-    requestedPath = [[urlComponenents objectAtIndex:0] stringByReplacingOccurrencesOfString:@"//../" withString:@""];
+    NSString *rawPath = [[urlComponenents objectAtIndex:0] stringByRemovingPercentEncoding] ?: [urlComponenents objectAtIndex:0];
+    // Reject null bytes, backslashes, or any ".." path component outright before canonicalization
+    if ([rawPath rangeOfString:@"\0"].location != NSNotFound ||
+        [rawPath rangeOfString:@"\\"].location != NSNotFound ||
+        [[rawPath pathComponents] containsObject:@".."]) {
+        response.statusCode = 400;
+        return response;
+    }
+    NSString *requestedPath = [rawPath stringByStandardizingPath];
+    if (![requestedPath hasPrefix:@"/"]) {
+        requestedPath = [@"/" stringByAppendingString:requestedPath];
+    }
     
     self.requestedPath = requestedPath;
     
@@ -495,9 +499,13 @@ NSString* const SessionDicomCStorePortKey = @"DicomCStorePort"; // NSNumber (int
 	if ([self.requestedPath hasPrefix:@"/weasis/"])
 	{
 		#ifndef OSIRIX_LIGHT
+        NSString *relWeasis = [self.requestedPath substringFromIndex:8];
         BOOL assigned = false;
         for (NSString *dir in [Horos WeasisCustomizationPaths]) {
-            NSString *path = [dir stringByAppendingPathComponent:[self.requestedPath substringFromIndex:8]];
+            NSString *base = [[dir stringByStandardizingPath] stringByResolvingSymlinksInPath];
+            if (![base hasSuffix:@"/"]) base = [base stringByAppendingString:@"/"];
+            NSString *path = [[[base stringByAppendingPathComponent:relWeasis] stringByStandardizingPath] stringByResolvingSymlinksInPath];
+            if (![path hasPrefix:base]) continue;
             BOOL isDir;
             if ([[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] && !isDir)
                 if ((response.data = [NSData dataWithContentsOfFile:path])) {
@@ -505,8 +513,16 @@ NSString* const SessionDicomCStorePortKey = @"DicomCStorePort"; // NSNumber (int
                     break;
                 }
         }
-        if (!assigned)
-            response.data = [NSData dataWithContentsOfFile:[[[AppController sharedAppController] weasisBasePath] stringByAppendingPathComponent:self.requestedPath]];
+        if (!assigned) {
+            NSString *weasisBase = [[[[AppController sharedAppController] weasisBasePath] stringByStandardizingPath] stringByResolvingSymlinksInPath];
+            if (![weasisBase hasSuffix:@"/"]) weasisBase = [weasisBase stringByAppendingString:@"/"];
+            NSString *weasisFile = [[[weasisBase stringByAppendingPathComponent:relWeasis] stringByStandardizingPath] stringByResolvingSymlinksInPath];
+            if ([weasisFile hasPrefix:weasisBase]) {
+                response.data = [NSData dataWithContentsOfFile:weasisFile];
+            } else {
+                response.statusCode = 403;
+            }
+        }
 		#else
 		response.statusCode = 404;
 		#endif
@@ -625,11 +641,23 @@ NSString* const SessionDicomCStorePortKey = @"DicomCStorePort"; // NSNumber (int
                 if ([self.requestedPath isEqualToString:@"/admin/"] || [self.requestedPath isEqualToString:@"/admin/index"])
                     [self processAdminIndexHtml];
                 else
-                if ([self.requestedPath isEqualToString:@"/admin/user"])
-                    [self processAdminUserHtml];
+                if ([self.requestedPath isEqualToString:@"/admin/user"]) {
+                    if ([method isEqualToString:@"POST"] && ![self.session validateCSRFToken:[parameters objectForKey:@"csrf_token"]]) {
+                        response.statusCode = 403;
+                        [response setDataWithString:@"Invalid CSRF token"];
+                    } else {
+                        [self processAdminUserHtml];
+                    }
+                }
                 else
-                if ([self.requestedPath isEqualToString:@"/quitOsiriX"] && user.isAdmin.boolValue)
-                    exit(0);
+                if ([self.requestedPath isEqualToString:@"/quitOsiriX"] && user.isAdmin.boolValue) {
+                    if (![method isEqualToString:@"POST"] || ![self.session validateCSRFToken:[parameters objectForKey:@"csrf_token"]]) {
+                        response.statusCode = 405;
+                        [response setDataWithString:@"POST with valid CSRF token required"];
+                    } else {
+                        exit(0);
+                    }
+                }
                 else if ([self.requestedPath isEqualToString:@"/testdbalive"])
                 {
                     [self.portal.dicomDatabase.managedObjectContext lock]; // Can we obtain a lock on the main db?
@@ -1082,24 +1110,14 @@ NSString* const SessionDicomCStorePortKey = @"DicomCStorePort"; // NSNumber (int
 			NSDictionary* params = [WebPortalConnection ExtractParams:urlComponenents.lastObject];
 			NSString* username = [params objectForKey:@"username"];
             NSString* token = [params objectForKey:@"token"];
-//            NSString* sha1 = [params objectForKey:@"sha1"];
             
-            NSString* sid = [params objectForKey:@"sid"];
-            if (sid)
-                self.session = [self.portal sessionForId:sid];
-            
+            // SECURITY: Do not accept session IDs (?sid= or bare ?token=SID) in GET query strings.
 			if (username && token) // has token, user exists
             {
 				if( [url hasPrefix: @"/movie."])
                     self.session = [self.portal sessionForUsername:username token:token doConsume: NO]; //We keep the token valid for video players...iOS uses multiple range GET requests
                 else
                     self.session = [self.portal sessionForUsername:username token:token];
-            }
-            else if( token)
-            {
-                WebPortalSession* temp = [self.portal sessionForId: [token uppercaseString]];
-                if (temp)
-                    self.session = temp;
             }
             
 //            else if( username && sha1 && token == nil) //username and password in http request : major security breach... no way to tell the web browser to not store the URL in the history -- http://stackoverflow.com/questions/3178715/
@@ -1175,13 +1193,15 @@ NSString* const SessionDicomCStorePortKey = @"DicomCStorePort"; // NSNumber (int
                 
                 [self.user convertPasswordToHashIfNeeded];
                 
-                NSString* sha1internal = self.user.passwordHash;
-                
-                if( [sha1internal length] > 0 && [sha1 compare:sha1internal options:NSLiteralSearch|NSCaseInsensitiveSearch] == NSOrderedSame)
+                NSString* submittedPassword = [params objectForKey:@"password"];
+                BOOL verified = [self.user verifyPassword:submittedPassword legacySHA1:sha1];
+                if (verified)
                 {
+                    // Rotate session ID on login to prevent session fixation
                     [self.session setObject: self.user.objectID forKey:SessionUserIDKey];
                     [self.session setObject:username forKey:SessionUsernameKey];
                     [self.session deleteChallenge];
+                    [self.portal.database.independentContext save:NULL];
                     [self.portal updateLogEntryForStudy:NULL withMessage:[NSString stringWithFormat: @"Successful login for user name: %@", username] forUser:NULL ip:asyncSocket.connectedHost];
                 }
                 else

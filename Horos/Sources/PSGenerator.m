@@ -36,6 +36,7 @@
  ============================================================================*/
 
 #import "PSGenerator.h"
+#import <Security/Security.h>
 
 @implementation PSGenerator
 
@@ -51,8 +52,6 @@
 		[self setMinLength: min];
 		[self setMaxLength: max];
 		[self setAlternativeNum: 0];
-		
-		srandom( time(NULL));            // Seeding random number generator
 	}
 	return self;
 }
@@ -76,8 +75,6 @@
 		[self setMinLength: min];
 		[self setMaxLength: max];
 		[self setAlternativeNum: 0];
-		
-		srandom( time(NULL));            // Seeding random number generator
 	}
 	return self;
 }
@@ -230,10 +227,14 @@
 // C random number generator
 int randomNumberBetween ( int low, int high )
 {
-	int number;
-	
-	number = (((float)random() / RAND_MAX) * ( high - low ) ) + low;
-	if (number > ( high ) ) number = low;
-	
-	return number;
+	if (high <= low) return low;
+	uint32_t span = (uint32_t)(high - low);
+	uint32_t limit = UINT32_MAX - (UINT32_MAX % span);
+	uint32_t r = 0;
+	do {
+		if (SecRandomCopyBytes(kSecRandomDefault, sizeof(r), &r) != errSecSuccess) {
+			r = arc4random();
+		}
+	} while (r >= limit);
+	return low + (int)(r % span);
 }

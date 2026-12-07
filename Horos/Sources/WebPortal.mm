@@ -36,6 +36,7 @@
  ============================================================================*/
 
 #import "WebPortal.h"
+#import "HorosKeychain.h"
 #import "WebPortal+Email+Log.h"
 #import "WebPortalDatabase.h"
 #import "WebPortalSession.h"
@@ -586,9 +587,18 @@ static NSString* DefaultWebPortalDatabasePath = nil;
 	}
 	
 	for (NSString* dirToScanForFile in dirsToScanForFile) {
-		NSString* path = [dirToScanForFile stringByAppendingPathComponent:file];
+		NSString* canonicalBase = [[dirToScanForFile stringByStandardizingPath] stringByResolvingSymlinksInPath];
+		if (![canonicalBase hasSuffix:@"/"])
+			canonicalBase = [canonicalBase stringByAppendingString:@"/"];
+		NSString* relativeFile = [file hasPrefix:@"/"] ? [file substringFromIndex:1] : file;
+		NSString* candidate = [[canonicalBase stringByAppendingPathComponent:relativeFile] stringByStandardizingPath];
+		NSString* resolved = [candidate stringByResolvingSymlinksInPath];
+		if (![resolved hasPrefix:canonicalBase]) {
+			NSLog(@"WebPortal: Blocked path traversal attempt for '%@' (resolved: '%@')", file, resolved);
+			return NULL;
+		}
 		@try {
-			NSData* data = [NSData dataWithContentsOfFile: path];
+			NSData* data = [NSData dataWithContentsOfFile: resolved];
 			if (data) return data;
 		} @catch (NSException* e) {
 			// do nothing, just try next
@@ -750,13 +760,13 @@ static NSString* DefaultWebPortalDatabasePath = nil;
 {
 	[sessionCreateLock lock];
 	
-	NSString* sid;
-	long sidd;
-	do { // is this a dumb way to generate SIDs?
-		sidd = random();
-	} while ([self sessionForId: sid = [[[NSData dataWithBytes:&sidd length:sizeof(long)] md5Digest] hex]]);
+	NSString* sid = nil;
+	do {
+		sid = [HorosKeychain randomHexStringOfByteLength:32]; // 256-bit CSPRNG SID
+		if (!sid) break;
+	} while ([self sessionForId:sid]);
 	
-    WebPortalSession* session = [self addSession: sid];
+    WebPortalSession* session = sid ? [self addSession: sid] : nil;
     
 	[sessionCreateLock unlock];
     

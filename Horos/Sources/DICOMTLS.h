@@ -45,11 +45,11 @@ typedef enum
 	IgnorePeerCertificate
 } TLSCertificateVerificationType;
 
-#define TLS_SEED_FILE @"/tmp/OsiriXTLSSeed"
-#define TLS_WRITE_SEED_FILE "/tmp/OsiriXTLSSeedWrite"
-#define TLS_PRIVATE_KEY_FILE @"/tmp/TLSKey"
-#define TLS_CERTIFICATE_FILE @"/tmp/TLSCert"
-#define TLS_TRUSTED_CERTIFICATES_DIR @"/tmp/TLSTrustedCert" 
+#define TLS_SEED_FILE [[DICOMTLS secureTempDirectory] stringByAppendingPathComponent:@"HorosTLSSeed"]
+#define TLS_WRITE_SEED_FILE [[[DICOMTLS secureTempDirectory] stringByAppendingPathComponent:@"HorosTLSSeedWrite"] fileSystemRepresentation]
+#define TLS_PRIVATE_KEY_FILE [[DICOMTLS secureTempDirectory] stringByAppendingPathComponent:@"TLSKey"]
+#define TLS_CERTIFICATE_FILE [[DICOMTLS secureTempDirectory] stringByAppendingPathComponent:@"TLSCert"]
+#define TLS_TRUSTED_CERTIFICATES_DIR [[DICOMTLS secureTempDirectory] stringByAppendingPathComponent:@"TLSTrustedCert"]
 #define TLS_KEYCHAIN_IDENTITY_NAME_CLIENT @"com.osirixviewer.dicomtlsclient"
 #define TLS_KEYCHAIN_IDENTITY_NAME_SERVER @"com.osirixviewer.dicomtlsserver"
 
@@ -68,6 +68,7 @@ typedef enum
  */
 + (NSArray*)availableCipherSuites;
 + (NSArray*)defaultCipherSuites;
++ (NSString*)secureTempDirectory;
 
 + (NSString*) TLS_PRIVATE_KEY_PASSWORD;
 + (void) eraseKeys;

@@ -84,7 +84,11 @@ static NSString *WebPortalResponseLock = @"WebPortalResponseLock";
 }
 
 -(void)setSessionId:(NSString*)sessionId {
-	[httpHeaders setObject:[NSString stringWithFormat:@"%@=%@; path=/", SessionCookieName, sessionId] forKey:@"Set-Cookie"];
+	NSMutableString *cookie = [NSMutableString stringWithFormat:@"%@=%@; Path=/; HttpOnly; SameSite=Strict", SessionCookieName, sessionId];
+	if (portal.usesSSL) {
+		[cookie appendString:@"; Secure"];
+	}
+	[httpHeaders setObject:cookie forKey:@"Set-Cookie"];
 }
 
 -(NSString*)mimeType {
@@ -1070,8 +1074,22 @@ static const NSString* const ErrorsArrayTokenKey = @"Errors";
 	return errors;
 }
 
+static NSString *HorosEscapeHTMLAndTemplateTokens(NSString *input) {
+	if (!input) return @"";
+	NSMutableString *s = [NSMutableString stringWithString:input];
+	[s replaceOccurrencesOfString:@"&"  withString:@"&amp;"  options:NSLiteralSearch range:NSMakeRange(0, s.length)];
+	[s replaceOccurrencesOfString:@"<"  withString:@"&lt;"   options:NSLiteralSearch range:NSMakeRange(0, s.length)];
+	[s replaceOccurrencesOfString:@">"  withString:@"&gt;"   options:NSLiteralSearch range:NSMakeRange(0, s.length)];
+	[s replaceOccurrencesOfString:@"\"" withString:@"&quot;" options:NSLiteralSearch range:NSMakeRange(0, s.length)];
+	[s replaceOccurrencesOfString:@"'"  withString:@"&#39;"  options:NSLiteralSearch range:NSMakeRange(0, s.length)];
+	// Neutralize WebPortal template delimiters so user text can never trigger SSTI re-evaluation
+	[s replaceOccurrencesOfString:@"%"  withString:@"&#37;"  options:NSLiteralSearch range:NSMakeRange(0, s.length)];
+	return s;
+}
+
 -(void)addError:(NSString*)error {
-	[self.errors addObject:error];
+	if (error)
+		[self.errors addObject:HorosEscapeHTMLAndTemplateTokens(error)];
 }
 
 -(void)addMessage:(NSString*)message {
@@ -1081,7 +1099,8 @@ static const NSString* const ErrorsArrayTokenKey = @"Errors";
 		[self setObject:messages forKey:MessagesArrayTokenKey];
 	}
 	
-	[messages addObject:message];
+	if (message)
+		[messages addObject:HorosEscapeHTMLAndTemplateTokens(message)];
 }
 
 @end

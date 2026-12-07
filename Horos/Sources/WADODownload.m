@@ -330,16 +330,6 @@
                 }
                 retrieveStartingDate = [NSDate timeIntervalSinceReferenceDate];
                 
-                @try
-                {
-                    if( [[url scheme] isEqualToString: @"https"])
-                        [NSURLRequest setAllowsAnyHTTPSCertificate:YES forHost:[url host]];
-                }
-                @catch (NSException *e)
-                {
-                    NSLog( @"***** exception in %s: %@", __PRETTY_FUNCTION__, e);
-                }
-                
                 NSURLConnection *downloadConnection = [NSURLConnection connectionWithRequest: [NSURLRequest requestWithURL: url cachePolicy: NSURLRequestReloadIgnoringLocalCacheData timeoutInterval: timeout] delegate: self];
                 
                 if( downloadConnection)

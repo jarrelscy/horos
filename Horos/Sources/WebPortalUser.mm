@@ -36,6 +36,9 @@
  ============================================================================*/
 
 #import "WebPortalUser.h"
+#import "HorosKeychain.h"
+#import <CommonCrypto/CommonCryptor.h>
+#import <CommonCrypto/CommonKeyDerivation.h>
 #import "WebPortalStudy.h"
 #import "WebPortalDatabase.h"
 #import "DicomDatabase.h"
@@ -211,18 +214,112 @@ static NSMutableDictionary *studiesForUserCache = nil;
     }
 }
 
+static const uint32_t kHorosPBKDF2Iterations = 100000;
+static const size_t   kHorosPBKDF2SaltLen    = 16;
+static const size_t   kHorosPBKDF2HashLen    = 32;
+static NSString * const kHorosPBKDF2Prefix   = @"pbkdf2_sha256$";
+
+static NSString *HorosHexFromBytes(const uint8_t *bytes, size_t len) {
+    NSMutableString *hex = [NSMutableString stringWithCapacity:len * 2];
+    for (size_t i = 0; i < len; i++) [hex appendFormat:@"%02x", bytes[i]];
+    return hex;
+}
+
+static NSData *HorosBytesFromHex(NSString *hex) {
+    if (hex.length % 2 != 0) return nil;
+    NSMutableData *out = [NSMutableData dataWithCapacity:hex.length / 2];
+    for (NSUInteger i = 0; i < hex.length; i += 2) {
+        unsigned int byteVal = 0;
+        NSScanner *sc = [NSScanner scannerWithString:[hex substringWithRange:NSMakeRange(i, 2)]];
+        if (![sc scanHexInt:&byteVal]) return nil;
+        uint8_t b = (uint8_t)byteVal;
+        [out appendBytes:&b length:1];
+    }
+    return out;
+}
+
+static BOOL HorosConstantTimeEquals(const uint8_t *a, const uint8_t *b, size_t len) {
+    uint8_t diff = 0;
+    for (size_t i = 0; i < len; i++) diff |= (uint8_t)(a[i] ^ b[i]);
+    return diff == 0;
+}
+
++ (NSString *)pbkdf2HashForPassword:(NSString *)password
+{
+    NSData *salt = [HorosKeychain randomDataOfLength:kHorosPBKDF2SaltLen];
+    NSData *pwData = [password dataUsingEncoding:NSUTF8StringEncoding];
+    if (!salt || !pwData) return nil;
+    uint8_t derived[kHorosPBKDF2HashLen];
+    int rc = CCKeyDerivationPBKDF(kCCPBKDF2,
+                                  (const char *)pwData.bytes, pwData.length,
+                                  (const uint8_t *)salt.bytes, salt.length,
+                                  kCCPRFHmacAlgSHA256,
+                                  kHorosPBKDF2Iterations,
+                                  derived, sizeof(derived));
+    if (rc != kCCSuccess) return nil;
+    return [NSString stringWithFormat:@"%@%u$%@$%@",
+            kHorosPBKDF2Prefix,
+            kHorosPBKDF2Iterations,
+            HorosHexFromBytes((const uint8_t *)salt.bytes, salt.length),
+            HorosHexFromBytes(derived, sizeof(derived))];
+}
+
 - (void) convertPasswordToHashIfNeeded
 {
-    if( [self.password length] > 0 && [self.password isEqualToString: HASHPASSWORD] == NO) // We dont want to store password, only sha1Digest version ! 
+    if( [self.password length] > 0 && [self.password isEqualToString: HASHPASSWORD] == NO)
     {
-        self.passwordHash = [[[[self.password stringByAppendingString: self.name] dataUsingEncoding:NSUTF8StringEncoding] sha1Digest] hex];
-        
-        [self willChangeValueForKey: @"password"];
-        [self setPrimitiveValue: HASHPASSWORD forKey: @"password"];
-        [self didChangeValueForKey: @"password"];
-        
-        NSLog( @"---- Convert password to hash string. Delete original password for user: %@", self.name);
+        NSString *hash = [[self class] pbkdf2HashForPassword:self.password];
+        if (hash.length > 0) {
+            self.passwordHash = hash;
+            [self willChangeValueForKey: @"password"];
+            [self setPrimitiveValue: HASHPASSWORD forKey: @"password"];
+            [self didChangeValueForKey: @"password"];
+            NSLog( @"---- Converted password to PBKDF2-HMAC-SHA256 hash for user: %@", self.name);
+        }
     }
+}
+
+- (BOOL) verifyPassword:(NSString *)plaintextPassword legacySHA1:(NSString *)legacySHA1
+{
+    [self convertPasswordToHashIfNeeded];
+    NSString *stored = self.passwordHash;
+    if (!stored.length) return NO;
+
+    if ([stored hasPrefix:kHorosPBKDF2Prefix]) {
+        if (!plaintextPassword.length) return NO;
+        NSArray *parts = [stored componentsSeparatedByString:@"$"];
+        if (parts.count != 4) return NO;
+        uint32_t iterations = (uint32_t)[[parts objectAtIndex:1] integerValue];
+        NSData *salt = HorosBytesFromHex([parts objectAtIndex:2]);
+        NSData *expected = HorosBytesFromHex([parts objectAtIndex:3]);
+        NSData *pwData = [plaintextPassword dataUsingEncoding:NSUTF8StringEncoding];
+        if (iterations < 10000 || !salt.length || !expected.length || !pwData) return NO;
+        NSMutableData *derived = [NSMutableData dataWithLength:expected.length];
+        int rc = CCKeyDerivationPBKDF(kCCPBKDF2,
+                                      (const char *)pwData.bytes, pwData.length,
+                                      (const uint8_t *)salt.bytes, salt.length,
+                                      kCCPRFHmacAlgSHA256,
+                                      iterations,
+                                      (uint8_t *)derived.mutableBytes, derived.length);
+        return (rc == kCCSuccess) && HorosConstantTimeEquals((const uint8_t *)derived.bytes, (const uint8_t *)expected.bytes, expected.length);
+    }
+
+    // Legacy unsalted SHA-1 fallback + transparent migration on successful login
+    NSString *candidateSHA1 = legacySHA1;
+    if (!candidateSHA1.length && plaintextPassword.length && self.name.length) {
+        candidateSHA1 = [[[[plaintextPassword stringByAppendingString:self.name] dataUsingEncoding:NSUTF8StringEncoding] sha1Digest] hex];
+    }
+    if (candidateSHA1.length == stored.length &&
+        HorosConstantTimeEquals((const uint8_t *)[[candidateSHA1 lowercaseString] UTF8String],
+                                (const uint8_t *)[[stored lowercaseString] UTF8String],
+                                stored.length)) {
+        if (plaintextPassword.length > 0) {
+            NSString *upgraded = [[self class] pbkdf2HashForPassword:plaintextPassword];
+            if (upgraded.length > 0) self.passwordHash = upgraded;
+        }
+        return YES;
+    }
+    return NO;
 }
 
 -(BOOL)validatePassword:(NSString**)value error:(NSError**)error

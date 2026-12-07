@@ -64,6 +64,8 @@ extern NSString* const SessionUserIDKey;
 -(NSString*)newChallenge;
 -(NSString*)challenge;
 -(void)deleteChallenge;
+-(NSString*)csrfToken;
+-(BOOL)validateCSRFToken:(NSString*)candidate;
 
 @end
 

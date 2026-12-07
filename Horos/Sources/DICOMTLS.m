@@ -36,70 +36,39 @@
  ============================================================================*/
 
 #import "DICOMTLS.h"
+#import "HorosKeychain.h"
+#include <sys/stat.h>
 
 @implementation DICOMTLS
 
 #pragma mark Cipher Suites
 
++ (NSString*)secureTempDirectory
+{
+	static NSString *dir = nil;
+	@synchronized (self) {
+		if (!dir) {
+			NSString *base = NSTemporaryDirectory();
+			NSString *candidate = [base stringByAppendingPathComponent:[NSString stringWithFormat:@"horos-tls-%d", getpid()]];
+			NSDictionary *attrs = @{ NSFilePosixPermissions: @(0700) };
+			[[NSFileManager defaultManager] createDirectoryAtPath:candidate withIntermediateDirectories:YES attributes:attrs error:NULL];
+			chmod([candidate fileSystemRepresentation], 0700);
+			dir = [candidate retain];
+		}
+	}
+	return dir;
+}
+
 + (NSArray*)availableCipherSuites;
 {
-	// list taken from "tlslayer.cc"
-	NSArray *cipherSuites = [NSArray arrayWithObjects:	@"TLS_RSA_WITH_NULL_MD5",
-							 @"TLS_RSA_WITH_NULL_SHA",
-							 @"TLS_RSA_EXPORT_WITH_RC4_40_MD5",
-							 @"TLS_RSA_WITH_RC4_128_MD5",
-							 @"TLS_RSA_WITH_RC4_128_SHA",
-							 @"TLS_RSA_EXPORT_WITH_RC2_CBC_40_MD5",
-							 @"TLS_RSA_WITH_IDEA_CBC_SHA",
-							 @"TLS_RSA_EXPORT_WITH_DES40_CBC_SHA",
-							 @"TLS_RSA_WITH_DES_CBC_SHA",
-							 @"TLS_RSA_WITH_3DES_EDE_CBC_SHA",
-							 @"TLS_DH_DSS_EXPORT_WITH_DES40_CBC_SHA",
-							 @"TLS_DH_DSS_WITH_DES_CBC_SHA",        
-							 @"TLS_DH_DSS_WITH_3DES_EDE_CBC_SHA",   
-							 @"TLS_DH_RSA_EXPORT_WITH_DES40_CBC_SHA",
-							 @"TLS_DH_RSA_WITH_DES_CBC_SHA",        
-							 @"TLS_DH_RSA_WITH_3DES_EDE_CBC_SHA",   
-							 @"TLS_DHE_DSS_EXPORT_WITH_DES40_CBC_SHA",
-							 @"TLS_DHE_DSS_WITH_DES_CBC_SHA",            
-							 @"TLS_DHE_DSS_WITH_3DES_EDE_CBC_SHA",       
-							 @"TLS_DHE_RSA_EXPORT_WITH_DES40_CBC_SHA",   
-							 @"TLS_DHE_RSA_WITH_DES_CBC_SHA",            
-							 @"TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA",       
-							 @"TLS_DH_anon_EXPORT_WITH_RC4_40_MD5",      
-							 @"TLS_DH_anon_WITH_RC4_128_MD5",            
-							 @"TLS_DH_anon_EXPORT_WITH_DES40_CBC_SHA",   
-							 @"TLS_DH_anon_WITH_DES_CBC_SHA",            
-							 @"TLS_DH_anon_WITH_3DES_EDE_CBC_SHA",       
-							 @"TLS_RSA_EXPORT1024_WITH_DES_CBC_SHA",     
-							 @"TLS_RSA_EXPORT1024_WITH_RC4_56_SHA",      
-							 @"TLS_DHE_DSS_EXPORT1024_WITH_DES_CBC_SHA", 
-							 @"TLS_DHE_DSS_EXPORT1024_WITH_RC4_56_SHA",  
-							 @"TLS_DHE_DSS_WITH_RC4_128_SHA",            
-							 //if OPENSSL_VERSION_NUMBER >= 0x0090700fL
-							 // cipersuites added in OpenSSL 0.9.7
-							 @"TLS_RSA_EXPORT_WITH_RC4_56_MD5",         
-							 @"TLS_RSA_EXPORT_WITH_RC2_CBC_56_MD5",     
-							 /* AES ciphersuites from RFC3268 */
-							 @"TLS_RSA_WITH_AES_128_CBC_SHA",           
-							 @"TLS_DH_DSS_WITH_AES_128_CBC_SHA",        
-							 @"TLS_DH_RSA_WITH_AES_128_CBC_SHA",        
-							 @"TLS_DHE_DSS_WITH_AES_128_CBC_SHA",       
-							 @"TLS_DHE_RSA_WITH_AES_128_CBC_SHA",       
-							 @"TLS_DH_anon_WITH_AES_128_CBC_SHA",       
-							 @"TLS_RSA_WITH_AES_256_CBC_SHA",           
-							 @"TLS_DH_DSS_WITH_AES_256_CBC_SHA",        
-							 @"TLS_DH_RSA_WITH_AES_256_CBC_SHA",        
-							 @"TLS_DHE_DSS_WITH_AES_256_CBC_SHA",       
-							 @"TLS_DHE_RSA_WITH_AES_256_CBC_SHA",       
-							 @"TLS_DH_anon_WITH_AES_256_CBC_SHA",
-							 /* Modern TLS 1.2 AEAD ciphersuites (OpenSSL 3.x SECLEVEL=2 compatible) */
-							 @"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+	/* Modern TLS 1.2+ AEAD ciphersuites (OpenSSL 3.x SECLEVEL=2 / BCP 195 compatible) */
+	NSArray *cipherSuites = [NSArray arrayWithObjects:
+							 @"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
 							 @"TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
 							 @"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
-							 @"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
-							 @"TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",
+							 @"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
 							 @"TLS_DHE_RSA_WITH_AES_256_GCM_SHA384",
+							 @"TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",
 							 nil];
 	return cipherSuites;
 }
@@ -111,7 +80,7 @@
 	
 	for (NSString *suite in availableCipherSuites)
 	{
-		[cipherSuites addObject:[NSMutableDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithBool:NO], @"Supported", suite, @"Cipher", nil]];
+		[cipherSuites addObject:[NSMutableDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithBool:YES], @"Supported", suite, @"Cipher", nil]];
 	}
 	
 	return [NSArray arrayWithArray:cipherSuites];
@@ -123,28 +92,16 @@ static NSMutableString *TLS_PRIVATE_KEY_PASSWORD = nil;
 
 + (void) eraseKeys
 {
-    for( NSString *path in [[NSFileManager defaultManager] contentsOfDirectoryAtPath: @"/tmp" error: nil])
-    {
-        path = [@"/tmp/" stringByAppendingPathComponent: path];
-        
-        if( [path hasPrefix: TLS_SEED_FILE] || [path hasPrefix: [NSString stringWithUTF8String: TLS_WRITE_SEED_FILE]] || [path hasPrefix: TLS_PRIVATE_KEY_FILE] || [path hasPrefix: TLS_CERTIFICATE_FILE] || [path hasPrefix: TLS_TRUSTED_CERTIFICATES_DIR])
-        {
-            [[NSFileManager defaultManager] removeItemAtPath: path error: nil];
-        }
-    }
+    NSString *dir = [DICOMTLS secureTempDirectory];
+    [[NSFileManager defaultManager] removeItemAtPath:dir error:nil];
 }
 
 + (NSString*) TLS_PRIVATE_KEY_PASSWORD
 {
     if( TLS_PRIVATE_KEY_PASSWORD == nil)
     {
-        NSString *letters = @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-        
-        TLS_PRIVATE_KEY_PASSWORD = [[NSMutableString string] retain];
-        
-        for (int i=0; i<10; i++) {
-            [TLS_PRIVATE_KEY_PASSWORD appendFormat: @"%C", [letters characterAtIndex: arc4random() % [letters length]]];
-        }
+        NSString *randomHex = [HorosKeychain randomHexStringOfByteLength:32];
+        TLS_PRIVATE_KEY_PASSWORD = [[NSMutableString stringWithString:(randomHex ?: @"")] retain];
     }
     
     return TLS_PRIVATE_KEY_PASSWORD;

@@ -76,6 +76,7 @@
 
 -(void)generatePassword;
 -(void)convertPasswordToHashIfNeeded;
+-(BOOL)verifyPassword:(NSString*)plaintextPassword legacySHA1:(NSString*)legacySHA1;
 
 -(BOOL)validatePassword:(NSString**)value error:(NSError**)error;
 -(BOOL)validateDownloadZIP:(NSNumber**)value error:(NSError**)error;

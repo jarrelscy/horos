@@ -159,6 +159,8 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		AA11223344556677889900A1 /* HorosKeychain.m in Sources */ = {isa = PBXBuildFile; fileRef = A9C5497110FF2C9F0026EA70 /* HorosKeychain.m */; };
+		AA11223344556677889900A2 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CE790A18105D4DE200CE6AAF /* Security.framework */; };
 		183C864A08563F3A000E6A68 /* Camera.h in Headers */ = {isa = PBXBuildFile; fileRef = 183C863608563F3A000E6A68 /* Camera.h */; };
 		183C864B08563F3A000E6A68 /* Camera.m in Sources */ = {isa = PBXBuildFile; fileRef = 183C863708563F3A000E6A68 /* Camera.m */; };
 		183C864C08563F3A000E6A68 /* FlyThru.h in Headers */ = {isa = PBXBuildFile; fileRef = 183C863808563F3A000E6A68 /* FlyThru.h */; };
@@ -668,8 +670,6 @@
 		84E191FB1369966A008DCFC8 /* WADODownload.h in Headers */ = {isa = PBXBuildFile; fileRef = 84E191F91369966A008DCFC8 /* WADODownload.h */; };
 		84E191FC1369966A008DCFC8 /* WADODownload.m in Sources */ = {isa = PBXBuildFile; fileRef = 84E191FA1369966A008DCFC8 /* WADODownload.m */; };
 		991B8B5C1BB8B279006AF439 /* O2HMigrationAssistant.png in Resources */ = {isa = PBXBuildFile; fileRef = 991B8B5B1BB8B279006AF439 /* O2HMigrationAssistant.png */; };
-		992264FA2028CE63004C4995 /* homephone.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 992264F92028CE62004C4995 /* homephone.framework */; };
-		992264FB2028CE79004C4995 /* homephone.framework in Copy Frameworks */ = {isa = PBXBuildFile; fileRef = 992264F92028CE62004C4995 /* homephone.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		992335882009A75A000E10BA /* Horos.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AB0F3A2C1046BD2B004129DD /* Horos.framework */; };
 		992335892009A75A000E10BA /* Horos.framework in Copy Frameworks */ = {isa = PBXBuildFile; fileRef = AB0F3A2C1046BD2B004129DD /* Horos.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		9939F7A91BCB0BF8009FEB69 /* FVTiff.m in Sources */ = {isa = PBXBuildFile; fileRef = CEE73FC808F44724002A395F /* FVTiff.m */; };
@@ -851,6 +851,8 @@
 		A9C4D9470F72987900B5B9A1 /* Loupe.xib in Resources */ = {isa = PBXBuildFile; fileRef = A9C4D9450F72987900B5B9A1 /* Loupe.xib */; };
 		A9C5496510FF2C9F0026EA70 /* DICOMTLS.h in Headers */ = {isa = PBXBuildFile; fileRef = A9C5496310FF2C9F0026EA70 /* DICOMTLS.h */; };
 		A9C5496610FF2C9F0026EA70 /* DICOMTLS.m in Sources */ = {isa = PBXBuildFile; fileRef = A9C5496410FF2C9F0026EA70 /* DICOMTLS.m */; };
+		A9C5497210FF2C9F0026EA70 /* HorosKeychain.h in Headers */ = {isa = PBXBuildFile; fileRef = A9C5497010FF2C9F0026EA70 /* HorosKeychain.h */; };
+		A9C5497310FF2C9F0026EA70 /* HorosKeychain.m in Sources */ = {isa = PBXBuildFile; fileRef = A9C5497110FF2C9F0026EA70 /* HorosKeychain.m */; };
 		A9C63A9C09BD7C5D00E312AE /* cerveau_icon.jpg in Resources */ = {isa = PBXBuildFile; fileRef = A9C63A9B09BD7C5D00E312AE /* cerveau_icon.jpg */; };
 		A9D18CE60F65120000476DBD /* RotateAxisCursor.png in Resources */ = {isa = PBXBuildFile; fileRef = A9D18CE50F65120000476DBD /* RotateAxisCursor.png */; };
 		A9D4D0490F738BEA00483A3A /* loupe.png in Resources */ = {isa = PBXBuildFile; fileRef = A9D4D0480F738BEA00483A3A /* loupe.png */; };
@@ -3309,7 +3311,6 @@
 			dstSubfolder = Frameworks;
 			files = (
 				F35B0D9028954862008ABE3E /* FeedbackReporter.framework in Copy Frameworks */,
-				992264FB2028CE79004C4995 /* homephone.framework in Copy Frameworks */,
 				992335892009A75A000E10BA /* Horos.framework in Copy Frameworks */,
 				71E6C0AF1FB5B0BF00FF75B6 /* 3DconnexionClient.framework in Copy Frameworks */,
 				9966A1B51AE0B6EE00F2D81A /* DCM.framework in Copy Frameworks */,
@@ -3909,7 +3910,6 @@
 		8CC299E22F3158B600669578 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/AYDicomPrintPref.xib; sourceTree = "<group>"; };
 		953DA3D517A1D194000C4BAC /* WebPortalDB 8.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "WebPortalDB 8.xcdatamodel"; sourceTree = "<group>"; };
 		991B8B5B1BB8B279006AF439 /* O2HMigrationAssistant.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = O2HMigrationAssistant.png; sourceTree = "<group>"; };
-		992264F92028CE62004C4995 /* homephone.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = homephone.framework; path = Binaries/homephone.framework; sourceTree = "<group>"; };
 		9923358B2009A7ED000E10BA /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		994FABED1CEBF25800980A15 /* OnOffSwitchControl.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = OnOffSwitchControl.h; sourceTree = "<group>"; };
 		994FABEE1CEBF25800980A15 /* OnOffSwitchControl.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = OnOffSwitchControl.m; sourceTree = "<group>"; };
@@ -4095,6 +4095,8 @@
 		A9C4D9460F72987900B5B9A1 /* English */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = English; path = en.lproj/Loupe.xib; sourceTree = "<group>"; };
 		A9C5496310FF2C9F0026EA70 /* DICOMTLS.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DICOMTLS.h; sourceTree = "<group>"; };
 		A9C5496410FF2C9F0026EA70 /* DICOMTLS.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = DICOMTLS.m; sourceTree = "<group>"; };
+		A9C5497010FF2C9F0026EA70 /* HorosKeychain.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = HorosKeychain.h; sourceTree = "<group>"; };
+		A9C5497110FF2C9F0026EA70 /* HorosKeychain.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = HorosKeychain.m; sourceTree = "<group>"; };
 		A9C63A9B09BD7C5D00E312AE /* cerveau_icon.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = cerveau_icon.jpg; sourceTree = "<group>"; };
 		A9D18CE50F65120000476DBD /* RotateAxisCursor.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = RotateAxisCursor.png; sourceTree = "<group>"; };
 		A9D4D0480F738BEA00483A3A /* loupe.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = loupe.png; sourceTree = "<group>"; };
@@ -5701,7 +5703,6 @@
 				AB28B93705B79D5E00A9906C /* Accelerate.framework in Frameworks */,
 				F3E3E6CD289527220037A247 /* UserNotifications.framework in Frameworks */,
 				CEF0E6DC06AEF5CB001FF9E5 /* Carbon.framework in Frameworks */,
-				992264FA2028CE63004C4995 /* homephone.framework in Frameworks */,
 				7E3E38660715FFDC0049E72E /* PreferencePanes.framework in Frameworks */,
 				7E54303D07A05E7100500ABB /* DiscRecording.framework in Frameworks */,
 				7E54303E07A05E7100500ABB /* DiscRecordingUI.framework in Frameworks */,
@@ -5730,6 +5731,7 @@
 				CE8D062C0FD8733C00165DDE /* Accelerate.framework in Frameworks */,
 				84DE8CD311AC227B0029396D /* WebKit.framework in Frameworks */,
 				7152C52F1D1D7BFF005526D8 /* DCM.framework in Frameworks */,
+				AA11223344556677889900A2 /* Security.framework in Frameworks */,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -5852,7 +5854,6 @@
 			children = (
 				F35B0D8E28954830008ABE3E /* FeedbackReporter.framework */,
 				F3E3E6CA289527220037A247 /* UserNotifications.framework */,
-				992264F92028CE62004C4995 /* homephone.framework */,
 				439B8C131A19CCC300F396D7 /* 3DconnexionClient.framework */,
 				59FB64331230EE2F00EBA136 /* Ming */,
 				1058C7A0FEA54F0111CA2CBB /* Linked Frameworks */,
@@ -7582,6 +7583,8 @@
 				BF9998FF0A1E695800F50753 /* DCMTKPrintSCU.mm */,
 				A9C5496310FF2C9F0026EA70 /* DICOMTLS.h */,
 				A9C5496410FF2C9F0026EA70 /* DICOMTLS.m */,
+				A9C5497010FF2C9F0026EA70 /* HorosKeychain.h */,
+				A9C5497110FF2C9F0026EA70 /* HorosKeychain.m */,
 			);
 			name = Network;
 			sourceTree = "<group>";
@@ -9646,6 +9649,7 @@
 				CEDDD87F10DCC93500FFE72B /* PSGenerator.h in Headers */,
 				CE2119C910E4C25300F9C50C /* CSMailMailClient.h in Headers */,
 				A9C5496510FF2C9F0026EA70 /* DICOMTLS.h in Headers */,
+				A9C5497210FF2C9F0026EA70 /* HorosKeychain.h in Headers */,
 				ABDB79C91117109600CC1EC5 /* SSCrypto.h in Headers */,
 				AB10FAAD11293378009EB238 /* N2Debug.h in Headers */,
 				AB10FAAF11293378009EB238 /* N2Operators.h in Headers */,
@@ -11329,6 +11333,7 @@
 				CEDDD88010DCC93500FFE72B /* PSGenerator.m in Sources */,
 				CE2119CA10E4C25300F9C50C /* CSMailMailClient.m in Sources */,
 				A9C5496610FF2C9F0026EA70 /* DICOMTLS.m in Sources */,
+				A9C5497310FF2C9F0026EA70 /* HorosKeychain.m in Sources */,
 				AB10FAAE11293378009EB238 /* N2Debug.mm in Sources */,
 				AB10FAB011293378009EB238 /* N2Operators.mm in Sources */,
 				AB10FAB211293378009EB238 /* N2MinMax.mm in Sources */,
@@ -12210,6 +12215,7 @@
 				AB724FE80ADE6ECB00A212A0 /* jquant2.c in Sources */,
 				AB724FE90ADE6ECB00A212A0 /* jutils.c in Sources */,
 				AB7250620ADE705C00A212A0 /* Decompress.mm in Sources */,
+				AA11223344556677889900A1 /* HorosKeychain.m in Sources */,
 				AB72512C0ADE776D00A212A0 /* djdecode.cc in Sources */,
 				AB72515D0ADE77B500A212A0 /* djencode.cc in Sources */,
 				AB7251620ADE77E300A212A0 /* ddpiimpl.cc in Sources */,
@@ -13277,10 +13283,10 @@
 				AUTOMATION_APPLE_EVENTS = YES;
 				CLANG_ENABLE_OBJC_WEAK = YES;
 				CODE_SIGN_ENTITLEMENTS = Horos/Horos.entitlements;
-				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Automatic;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = TA74QT8SLC;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -13413,12 +13419,16 @@
 			buildSettings = {
 				CLANG_ENABLE_OBJC_WEAK = YES;
 				CODE_SIGN_ENTITLEMENTS = Decompress/Decompress.entitlements;
-				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 20201201;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = TA74QT8SLC;
 				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				FRAMEWORK_SEARCH_PATHS = Binaries;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
@@ -13879,6 +13889,10 @@
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = TA74QT8SLC;
 				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				FRAMEWORK_SEARCH_PATHS = Binaries;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;

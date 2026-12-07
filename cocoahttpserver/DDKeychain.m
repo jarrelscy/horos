@@ -38,6 +38,7 @@
 #import "DDKeychain.h"
 #import "DICOMTLS.h"
 #include <stdio.h>
+#include <sys/stat.h>
 
 static NSMutableDictionary *lockedFiles = nil;
 static NSRecursiveLock *lockFile = nil;
@@ -192,20 +193,15 @@ static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
 	
 	// Configure the paths where we'll create all of our identity files
 	NSString *basePath = [DDKeychain applicationTemporaryDirectory];
+	chmod([basePath fileSystemRepresentation], 0700);
 	
 	NSString *privateKeyPath  = [basePath stringByAppendingPathComponent:@"private.pem"];
 	NSString *reqConfPath     = [basePath stringByAppendingPathComponent:@"req.conf"];
 	NSString *certificatePath = [basePath stringByAppendingPathComponent:@"certificate.crt"];
 	NSString *certWrapperPath = [basePath stringByAppendingPathComponent:@"certificate.p12"];
 	
-	// You can generate your own private key by running the following command in the terminal:
-	// openssl genrsa -out private.pem 1024
-	//
-	// Where 1024 is the size of the private key.
-	// You may used a bigger number.
-	// It is probably a good recommendation to use at least 1024...
-	
-	NSArray *privateKeyArgs = [NSArray arrayWithObjects:@"genrsa", @"-out", privateKeyPath, @"1024", nil];
+	// Generate 2048-bit RSA key (minimum NIST/Apple TLS requirement)
+	NSArray *privateKeyArgs = [NSArray arrayWithObjects:@"genrsa", @"-out", privateKeyPath, @"2048", nil];
 	
 	NSTask *genPrivateKeyTask = [[[NSTask alloc] init] autorelease];
 	
@@ -217,6 +213,7 @@ static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
 	do {
 		[NSThread sleepUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
 	} while([genPrivateKeyTask isRunning]);
+	chmod([privateKeyPath fileSystemRepresentation], 0600);
 	
 	// Now we want to create a configuration file for our certificate
 	// This is an optional step, but we do it so people who are browsing their keychain
@@ -265,24 +262,34 @@ static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
 	// You can create a p12 wrapper by running the following command in the terminal:
 	// openssl pkcs12 -export -in certificate.crt -inkey private.pem -passout pass:password -out certificate.p12 -name "Open Source"
 	
-	NSArray *certWrapperArgs = [NSArray arrayWithObjects:@"pkcs12", @"-export", @"-export",
+	// Use a random ephemeral passphrase passed via environment variable (never CLI args)
+	uint8_t p12Rand[24];
+	SecRandomCopyBytes(kSecRandomDefault, sizeof(p12Rand), p12Rand);
+	NSMutableString *ephemeralPass = [NSMutableString stringWithCapacity:48];
+	for (size_t i = 0; i < sizeof(p12Rand); i++) [ephemeralPass appendFormat:@"%02x", p12Rand[i]];
+
+	NSArray *certWrapperArgs = [NSArray arrayWithObjects:@"pkcs12", @"-export",
 														 @"-in", certificatePath,
 	                                                     @"-inkey", privateKeyPath,
-	                                                     @"-passout", @"pass:password",
+	                                                     @"-passout", @"env:HOROS_P12_PASS",
 	                                                     @"-out", certWrapperPath,
-	                                                     @"-name", @"OsiriX HTTP Server",
+	                                                     @"-name", @"Horos HTTP Server",
 														nil];
 	
 	NSTask *genCertWrapperTask = [[[NSTask alloc] init] autorelease];
 	
 	[genCertWrapperTask setLaunchPath:@"/usr/bin/openssl"];
 	[genCertWrapperTask setArguments:certWrapperArgs];
+	NSMutableDictionary *env = [NSMutableDictionary dictionaryWithDictionary:[[NSProcessInfo processInfo] environment]];
+	[env setObject:ephemeralPass forKey:@"HOROS_P12_PASS"];
+	[genCertWrapperTask setEnvironment:env];
     [genCertWrapperTask launch];
 	
 	// Don't use waitUntilExit - I've had too many problems with it in the past
 	do {
 		[NSThread sleepUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
 	} while([genCertWrapperTask isRunning]);
+	chmod([certWrapperPath fileSystemRepresentation], 0600);
 	
 	// At this point we've created all the identity files that we need
 	// Our next step is to import the identity into the keychain
@@ -360,7 +367,7 @@ static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
 	SecKeyImportExportParameters importParameters;
 	importParameters.version = SEC_KEY_IMPORT_EXPORT_PARAMS_VERSION;
 	importParameters.flags = importFlags;
-	importParameters.passphrase = CFSTR("password");
+	importParameters.passphrase = (CFStringRef)ephemeralPass;
 	importParameters.accessRef = NULL;
 	importParameters.keyUsage = CSSM_KEYUSE_ANY;
 	importParameters.keyAttributes = CSSM_KEYATTR_SENSITIVE | CSSM_KEYATTR_EXTRACTABLE;
@@ -1043,26 +1050,30 @@ static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
 		
 		if(status==0)
 		{
-			[(NSData*)privateKeyDataRef writeToFile:[path stringByAppendingPathExtension:@"p12"] atomically:YES];
+			NSString *p12Path = [path stringByAppendingPathExtension:@"p12"];
+			[(NSData*)privateKeyDataRef writeToFile:p12Path atomically:YES];
+			chmod([p12Path fileSystemRepresentation], 0600);
 			
-			// convert the private key file from PKCS#12 format to PEM format:
-			// $ openssl pkcs12 -in key.p12 -out key.pem -passin pass:passwordIN -passout pass:passwordOUT
-			
+			// Pass key passphrase via environment variable so it is never visible in ps(1)
 			NSArray *args = [NSArray arrayWithObjects:	@"pkcs12",
-							 @"-in", [path stringByAppendingPathExtension:@"p12"],
+							 @"-in", p12Path,
 							 @"-out", path,
-							 @"-passin", [NSString stringWithFormat:@"pass:%@", password],
-							 @"-passout", [NSString stringWithFormat:@"pass:%@", password], nil];
+							 @"-passin", @"env:HOROS_KEY_PASS",
+							 @"-passout", @"env:HOROS_KEY_PASS", nil];
 			
 			NSTask *convertTask = [[[NSTask alloc] init] autorelease];
 			[convertTask setLaunchPath:@"/usr/bin/openssl"];
 			[convertTask setArguments:args];
+			NSMutableDictionary *env = [NSMutableDictionary dictionaryWithDictionary:[[NSProcessInfo processInfo] environment]];
+			[env setObject:password forKey:@"HOROS_KEY_PASS"];
+			[convertTask setEnvironment:env];
 			[convertTask launch];
 			
             while( [convertTask isRunning])
                 [NSThread sleepForTimeInterval: 0.1];
-            
-			[[NSFileManager defaultManager] removeItemAtPath:[path stringByAppendingPathExtension:@"p12"] error:NULL]; // remove the .p12 file
+
+			chmod([path fileSystemRepresentation], 0600);
+			[[NSFileManager defaultManager] removeItemAtPath:p12Path error:NULL];
 		}
 		else NSLog(@"SecKeychainItemExport : error : %@", [DDKeychain stringForError:status]);
 		
@@ -1140,11 +1151,11 @@ static OSStatus SSLSecPolicyCopy(SecPolicyRef *ret_policy)
 
 + (void)generatePseudoRandomFileToPath:(NSString*)path;
 {
-	NSPoint mouseLocation = [NSEvent mouseLocation];
-	NSTimeInterval time = [[NSDate date] timeIntervalSince1970];
-
-	NSString *string = [NSString stringWithFormat:@"%f%f%lf", mouseLocation.x, mouseLocation.y, time];
-	[string writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+	uint8_t seed[64];
+	if (SecRandomCopyBytes(kSecRandomDefault, sizeof(seed), seed) == errSecSuccess) {
+		[[NSData dataWithBytes:seed length:sizeof(seed)] writeToFile:path atomically:YES];
+		chmod([path fileSystemRepresentation], 0600);
+	}
 }
 
 + (void)lockFile:(NSString*)path;

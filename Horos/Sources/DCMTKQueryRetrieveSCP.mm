@@ -239,9 +239,9 @@ void errmsg(const char* msg, ...)
 //	DIMSE_debug(OFTrue);
 //	SetDebugLevel(3);
 	
-	//no restrictions on moves
-	options.restrictMoveToSameAE_ = OFFalse;
-    options.restrictMoveToSameHost_ = OFFalse;
+	// Restrict C-MOVE destinations according to preferences (default restricted)
+	options.restrictMoveToSameAE_     = [[NSUserDefaults standardUserDefaults] boolForKey:@"DICOMListenerRestrictMoveToSameAE"] ? OFTrue : OFFalse;
+    options.restrictMoveToSameHost_   = [[NSUserDefaults standardUserDefaults] boolForKey:@"DICOMListenerRestrictMoveToSameHost"] ? OFTrue : OFFalse;
     options.restrictMoveToSameVendor_ = OFFalse;
 	
 	//only suppport Study Root fornow
@@ -376,7 +376,8 @@ void errmsg(const char* msg, ...)
 			return;
 		}
 		
-		TLSCertificateVerificationType certVerification = (TLSCertificateVerificationType)[[[NSUserDefaults standardUserDefaults] valueForKey:@"TLSStoreSCPCertificateVerification"] intValue];
+		id certVerObj = [[NSUserDefaults standardUserDefaults] valueForKey:@"TLSStoreSCPCertificateVerification"];
+		TLSCertificateVerificationType certVerification = certVerObj ? (TLSCertificateVerificationType)[certVerObj intValue] : VerifyPeerCertificate;
 		
 		if(certVerification==VerifyPeerCertificate || certVerification==RequirePeerCertificate)
 		{

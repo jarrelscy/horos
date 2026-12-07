@@ -46,7 +46,7 @@
 #define URL_H_INCLUDED
 
 // search for URLWithString
-#define URL_HOROS_VIEWER           @"http://www.horosproject.org"
+#define URL_HOROS_VIEWER           @"https://www.horosproject.org"
 #define URL_HOROS_WEB_PAGE         URL_HOROS_VIEWER
 #define URL_HOROS_LEARNING         URL_HOROS_VIEWER@"/community/communicate/"
 #define URL_HOROS_SUPPORT_PAGE     URL_HOROS_VIEWER@"/horos-technical-support/"

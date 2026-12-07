@@ -435,7 +435,12 @@
 	NSMutableData* request = [NSMutableData dataWithBytes:"GETDI" length:6];
 	NSData* response = [N2Connection sendSynchronousRequest:request toAddress:address port:port];
 	if (!response.length) [NSException raise:NSObjectInaccessibleException format:@"%@", NSLocalizedString(@"Failed to connect to the remote host. Is database sharing activated on the distant computer?", nil)];
-	return [NSUnarchiver unarchiveObjectWithData:response];
+	NSError *plistError = nil;
+	id obj = [NSPropertyListSerialization propertyListWithData:response options:NSPropertyListImmutable format:NULL error:&plistError];
+	if (![obj isKindOfClass:[NSDictionary class]]) {
+		[NSException raise:NSInternalInconsistencyException format:@"Invalid DICOM destination payload from remote host (%@)", plistError.localizedDescription];
+	}
+	return (NSDictionary *)obj;
 }
 
 -(NSDictionary*)fetchDicomDestinationInfo {

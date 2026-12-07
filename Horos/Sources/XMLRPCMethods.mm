@@ -71,12 +71,13 @@
 -(id)init {
 	if ((self = [super init])) {
         NSInteger port = [[NSUserDefaults standardUserDefaults] integerForKey:@"httpXMLRPCServerPort"];
-        _listener = [[N2ConnectionListener alloc] initWithPort:port connectionClass:[XMLRPCInterfaceConnection class]];
+        BOOL allowRemote = [[NSUserDefaults standardUserDefaults] boolForKey:@"httpXMLRPCServerAllowRemote"];
+        _listener = [[N2ConnectionListener alloc] initWithPort:port localhostOnly:(!allowRemote) connectionClass:[XMLRPCInterfaceConnection class]];
         _listener.threadPerConnection = YES;
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(connectionOpened:) name:N2ConnectionListenerOpenedConnectionNotification object:_listener];
         
         if( _listener)
-            NSLog( @"--- XML-RPC interface activated on port: %d", (int) port);
+            NSLog( @"--- XML-RPC interface activated on %@:%d", allowRemote ? @"0.0.0.0" : @"127.0.0.1", (int) port);
     }
 	
 	return self;
@@ -104,8 +105,6 @@
 // this method is implemented because the original XMLRPC interface wasn't case-sensitive with XMLRPC method names; anyway we'd still need to implement isSelectorAvailableToXMLRPC:
 -(NSString*)selectorStringForXMLRPCRequestMethodName:(NSString*)selName {
     selName = [selName lowercaseString];
-	if ([selName isEqualToString:@"killosirix"])
-        return @"KillOsiriX:error:";
 	if ([selName isEqualToString:@"downloadurl"])
         return @"DownloadURL:error:";
 	if ([selName isEqualToString:@"displaystudy"])
@@ -116,8 +115,6 @@
         return @"FindObject:error:";
 	if ([selName isEqualToString:@"switchtodefaultdbifneeded"])
         return @"SelectDefaultDatabase:error:";
-    if ([selName isEqualToString:@"opendb"])
-        return @"OpenDatabase:error:";
 	if ([selName isEqualToString:@"selectalbum"])
         return @"SelectAlbum:error:";
     if ([selName isEqualToString:@"closeallwindows"])
@@ -542,7 +539,35 @@
         
         DicomDatabase* idatabase = [NSThread isMainThread] ? self.database : [self.database independentDatabase];
         
-        NSPredicate* predicate = [NSPredicate predicateWithFormat:request];
+        // SECURITY: Parse only allowlisted simple equality/prefix comparisons (no raw NSPredicate format injection)
+        NSSet *allowedEntities = [NSSet setWithObjects:@"Study", @"Series", @"Image", nil];
+        if (![allowedEntities containsObject:entityName])
+            ReturnWithCode(400);
+
+        NSSet *allowedFields = [NSSet setWithObjects:
+            @"patientID", @"name", @"accessionNumber", @"studyInstanceUID",
+            @"seriesInstanceUID", @"sopInstanceUID", @"modality", @"studyName", @"comment", nil];
+        NSError *regexErr = nil;
+        NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:
+            @"^\\s*([A-Za-z][A-Za-z0-9]*)\\s*(==|=|CONTAINS\\[cd\\]|BEGINSWITH\\[cd\\]|LIKE\\[cd\\])\\s*['\"]([^'\"]*)['\"]\\s*$"
+            options:0 error:&regexErr];
+        NSTextCheckingResult *match = [re firstMatchInString:request options:0 range:NSMakeRange(0, request.length)];
+        if (!match)
+            ReturnWithCode(400);
+        NSString *field = [request substringWithRange:[match rangeAtIndex:1]];
+        NSString *op    = [request substringWithRange:[match rangeAtIndex:2]];
+        NSString *val   = [request substringWithRange:[match rangeAtIndex:3]];
+        if (![allowedFields containsObject:field])
+            ReturnWithCode(400);
+        NSPredicate *predicate = nil;
+        if ([op isEqualToString:@"=="] || [op isEqualToString:@"="])
+            predicate = [NSPredicate predicateWithFormat:@"%K == %@", field, val];
+        else if ([op isEqualToString:@"CONTAINS[cd]"])
+            predicate = [NSPredicate predicateWithFormat:@"%K CONTAINS[cd] %@", field, val];
+        else if ([op isEqualToString:@"BEGINSWITH[cd]"])
+            predicate = [NSPredicate predicateWithFormat:@"%K BEGINSWITH[cd] %@", field, val];
+        else
+            predicate = [NSPredicate predicateWithFormat:@"%K LIKE[cd] %@", field, val];
         
         NSArray* iobjects = [idatabase objectsForEntity:entityName predicate:predicate error:error];
         BOOL downloading = NO;
@@ -628,13 +653,8 @@
             [elements addObject:[[self class] dictionaryForObject:iobj]];
 
         if ([command isEqualToString:@"Delete"]) {
-            for (NSManagedObject* iobj in iobjects) {
-                DicomStudy* istudy = [self studyForObject:iobj];
-                if (istudy)
-                    [idatabase.managedObjectContext deleteObject:istudy];
-            }
-            
-            [idatabase save];
+            NSLog(@"XMLRPCInterface: Blocked remote Delete command");
+            ReturnWithCode(403);
         }
         
         ReturnWithErrorValueAndObjectForKey(0, elements, @"elements");

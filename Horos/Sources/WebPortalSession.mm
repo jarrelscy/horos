@@ -36,6 +36,7 @@
  ============================================================================*/
 
 #import "WebPortalSession.h"
+#import "HorosKeychain.h"
 #import "DDData.h"
 #import "NSData+N2.h"
 
@@ -97,13 +98,14 @@ NSString* const SessionLastActivityDateKey = @"LastActivityDate"; // NSDate
 	NSMutableDictionary* tokensDictionary = [self tokensDictionary];
 	[dictLock lock];
 	
-	NSString* token;
-	double tokend;
-	do { // is this a dumb way to generate tokens?
-		tokend = [NSDate timeIntervalSinceReferenceDate];
-	} while ([[tokensDictionary allKeys] containsObject: token = [[[NSData dataWithBytes:&tokend length:sizeof(double)] md5Digest] hex]]);
+	NSString* token = nil;
+	do {
+		token = [HorosKeychain randomHexStringOfByteLength:32]; // 256-bit CSPRNG token
+		if (!token) break;
+	} while ([tokensDictionary objectForKey:token] != nil);
 	
-	[tokensDictionary setObject:[NSDate date] forKey:token];
+	if (token)
+		[tokensDictionary setObject:[NSDate date] forKey:token];
 	
 	[dictLock unlock];
 	return token;
@@ -146,8 +148,7 @@ NSString* const SessionLastActivityDateKey = @"LastActivityDate"; // NSDate
 }
 
 -(NSString*)newChallenge {
-	double challenged = [NSDate timeIntervalSinceReferenceDate];
-	NSString* challenge = [[[NSData dataWithBytes:&challenged length:sizeof(double)] md5Digest] hex];
+	NSString* challenge = [HorosKeychain randomHexStringOfByteLength:32];
 	[dict setObject:challenge forKey:SessionChallengeKey];
 	return challenge;
 }
@@ -160,6 +161,27 @@ NSString* const SessionLastActivityDateKey = @"LastActivityDate"; // NSDate
 	return [dict removeObjectForKey:SessionChallengeKey];
 }
 
+-(NSString*)csrfToken {
+	[dictLock lock];
+	NSString* token = [dict objectForKey:@"CSRFToken"];
+	if (!token.length) {
+		token = [HorosKeychain randomHexStringOfByteLength:32];
+		if (token) [dict setObject:token forKey:@"CSRFToken"];
+	}
+	[dictLock unlock];
+	return token;
+}
 
+-(BOOL)validateCSRFToken:(NSString*)candidate {
+	NSString* expected = [self csrfToken];
+	if (!expected.length || !candidate.length || expected.length != candidate.length)
+		return NO;
+	const char *a = [expected UTF8String];
+	const char *b = [candidate UTF8String];
+	unsigned char diff = 0;
+	for (size_t i = 0; i < strlen(a); i++)
+		diff |= (unsigned char)(a[i] ^ b[i]);
+	return diff == 0;
+}
 
 @end

@@ -36,6 +36,7 @@
  ============================================================================*/
 
 #import "NSUserDefaults+OsiriX.h"
+#import "HorosKeychain.h"
 #import "N2Shell.h"
 #import <Foundation/Foundation.h>
 #import "BrowserController.h"
@@ -199,7 +200,7 @@ NSString* const OsirixBonjourSharingIsPasswordProtectedDefaultsKey = @"bonjourPa
 
 NSString* const OsirixBonjourSharingPasswordDefaultsKey = @"bonjourPassword";
 +(NSString*)bonjourSharingPassword {
-	return self.bonjourSharingIsPasswordProtected? [NSUserDefaultsController.sharedUserDefaultsController stringForKey:OsirixBonjourSharingPasswordDefaultsKey] : NULL;
+	return self.bonjourSharingIsPasswordProtected ? [HorosKeychain bonjourSharingPassword] : NULL;
 }
 
 #pragma mark Web Portal

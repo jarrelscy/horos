@@ -141,9 +141,6 @@
 #import "ICloudDriveDetector.h"
 #import "NSException+N2.h"
 
-#if defined(USEHOMEPHONE)
-#import "homephone/HorosHomePhone.h"
-#endif
 
 #import "url.h"
 
@@ -14547,12 +14544,29 @@ static NSArray*	openSubSeriesArray = nil;
         [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"ROIColorRotation"];
     }
     
-#if defined(USEHOMEPHONE)
-    [[HorosHomePhone sharedHomePhone] callHomeInformingFunctionType:HOME_PHONE_HOROS_STARTED detail:@"{}"];
-#endif
     
     [ICloudDriveDetector performStartupICloudDriveTasks:self];
     [O2HMigrationAssistant performStartupO2HTasks:self];
+    [albumTable reloadData];
+    NSScrollView *albumScrollView = albumTable.enclosingScrollView;
+    if (albumScrollView) {
+        [albumScrollView tile];
+        CGFloat topInset = albumScrollView.contentView.contentInsets.top;
+        if (topInset <= 0.0 && albumTable.headerView) {
+            topInset = NSHeight(albumTable.headerView.frame);
+        }
+        [albumScrollView.contentView scrollToPoint:NSMakePoint(0.0, -topInset)];
+        [albumScrollView reflectScrolledClipView:albumScrollView.contentView];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [albumScrollView tile];
+            CGFloat asyncTopInset = albumScrollView.contentView.contentInsets.top;
+            if (asyncTopInset <= 0.0 && albumTable.headerView) {
+                asyncTopInset = NSHeight(albumTable.headerView.frame);
+            }
+            [albumScrollView.contentView scrollToPoint:NSMakePoint(0.0, -asyncTopInset)];
+            [albumScrollView reflectScrolledClipView:albumScrollView.contentView];
+        });
+    }
 }
 
 - (IBAction) clickBanner:(id) sender
@@ -18667,9 +18681,6 @@ restart:
     
     if( item)
     {
-#if defined(USEHOMEPHONE)
-        [[HorosHomePhone sharedHomePhone] callHomeInformingFunctionType:HOME_PHONE_HOROS_REPORT_REQUESTED detail:[NSString stringWithFormat:@"{\"reportsMode\": \"%d\"}",reportsMode]];
-#endif
 
         if( reportsMode == 0 && [[NSWorkspace sharedWorkspace] fullPathForApplication:@"Microsoft Word"] == nil) // Would absolutePathForAppBundleWithIdentifier be better here? (DDP)
         {
@@ -19366,6 +19377,9 @@ restart:
         [toolbarItem setView: searchView];
         [toolbarItem setMinSize:NSMakeSize(NSWidth([searchView frame]), NSHeight([searchView frame]))];
         [toolbarItem setMaxSize:NSMakeSize(NSWidth([searchView frame])+100, NSHeight([searchView frame]))];
+        if (@available(macOS 26.0, *)) {
+            toolbarItem.bordered = NO;
+        }
     }
     else if ([itemIdent isEqualToString: TimeIntervalToolbarItemIdentifier])
     {
@@ -19377,6 +19391,9 @@ restart:
         [toolbarItem setView: timeIntervalView];
         [toolbarItem setMinSize:NSMakeSize(NSWidth([timeIntervalView frame]), NSHeight([timeIntervalView frame]))];
         [toolbarItem setMaxSize:NSMakeSize(NSWidth([timeIntervalView frame]), NSHeight([timeIntervalView frame]))];
+        if (@available(macOS 26.0, *)) {
+            toolbarItem.bordered = NO;
+        }
     }
     else if ([itemIdent isEqualToString: ModalityFilterToolbarItemIdentifier])
     {
@@ -19388,6 +19405,9 @@ restart:
         [toolbarItem setView: modalityFilterView];
         [toolbarItem setMinSize:NSMakeSize(NSWidth([modalityFilterView frame]), NSHeight([modalityFilterView frame]))];
         [toolbarItem setMaxSize:NSMakeSize(NSWidth([modalityFilterView frame]), NSHeight([modalityFilterView frame]))];
+        if (@available(macOS 26.0, *)) {
+            toolbarItem.bordered = NO;
+        }
     }
     else if ([itemIdent isEqualToString: ResetSplitViewsItemIdentifier])
     {
@@ -20262,9 +20282,6 @@ restart:
     
     [PluginManager startProtectForCrashWithFilter: filter];
     
-#if defined(USEHOMEPHONE)
-    [[HorosHomePhone sharedHomePhone] callHomeInformingFunctionType:HOME_PHONE_PLUGIN_LAUNCHED detail:[NSString stringWithFormat:@"{\"PluginName\": \"%@\"}",name]];
-#endif
 
     long result = [filter prepareFilter: nil];
     [filter filterImage: name];

@@ -52,6 +52,7 @@
 #import "DicomSeries.h"
 #import "MutableArrayCategory.h"
 #import "WADODownload.h"
+#import "HorosKeychain.h"
 #import "N2Debug.h"
 #import "DicomDatabase.h"
 #import "NSThread+N2.h"
@@ -987,27 +988,15 @@ subOpCallback(void * /*subOpCallbackData*/ ,
 	if( [wadoSubUrl hasPrefix: @"/"])
 		wadoSubUrl = [wadoSubUrl substringFromIndex: 1];
 	
+    NSString *wadoPass = [HorosKeychain wadoPasswordForServerDictionary:_extraParameters];
     NSString* lpbit = @"";
-    if ([[_extraParameters valueForKey:@"WADOUsername"] length] && [[_extraParameters valueForKey:@"WADOPassword"] length])
-        lpbit = [NSString stringWithFormat:@"%@:%@@", [_extraParameters valueForKey:@"WADOUsername"], [_extraParameters valueForKey:@"WADOPassword"]];
+    if ([[_extraParameters valueForKey:@"WADOUsername"] length] && [wadoPass length])
+        lpbit = [NSString stringWithFormat:@"%@:%@@", [_extraParameters valueForKey:@"WADOUsername"], wadoPass];
     
 	NSString *baseURL = [NSString stringWithFormat: @"%@://%@%@:%d/%@?requestType=WADO", protocol, lpbit, _hostname, [[_extraParameters valueForKey: @"WADOPort"] intValue], wadoSubUrl];
 	
     if( baseURL == nil)
         N2LogStackTrace( @"No baseURL !");
-    
-	@try
-	{
-		if( [protocol isEqualToString: @"https"])
-			[NSURLRequest setAllowsAnyHTTPSCertificate:YES forHost:[[NSURL URLWithString: baseURL] host]];
-	}
-	@catch (NSException *e)
-	{
-        if (_dontCatchExceptions)
-            @throw e;
-		if (![NSThread.currentThread isCancelled])
-            N2LogExceptionWithStackTrace(e);
-	}
 	
 	int quality = 100;
 	NSString *ts = [self syntaxStringFor: [[_extraParameters valueForKey: @"WADOTransferSyntax"] intValue] imageQuality: &quality];

@@ -1619,19 +1619,19 @@ OFCondition DcmQueryRetrieveSCP::waitForAssociation(T_ASC_Network * theNet)
 	}
 	
 	/* Does peer AE have access to required service ?? */
-	/*
     if (! go_cleanup)
     {
-        
-        if (! config_->peerInAETitle(assoc->params->DULparams.calledAPTitle,
-        assoc->params->DULparams.callingAPTitle,
-        assoc->params->DULparams.callingPresentationAddress))
-        {
-            cond = refuseAssociation(&assoc, CTN_BadAEService);
-            go_cleanup = OFTrue;
+        BOOL enforceAllowlist = [[NSUserDefaults standardUserDefaults] boolForKey:@"DICOMListenerEnforcePeerAllowlist"];
+        if (enforceAllowlist && config_ != NULL) {
+            if (! config_->peerInAETitle(assoc->params->DULparams.calledAPTitle,
+                                         assoc->params->DULparams.callingAPTitle,
+                                         assoc->params->DULparams.callingPresentationAddress))
+            {
+                cond = refuseAssociation(&assoc, CTN_BadAEService);
+                go_cleanup = OFTrue;
+            }
         }
     }
-	*/
 	
     if (! go_cleanup)
     {

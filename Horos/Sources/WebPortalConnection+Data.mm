@@ -252,7 +252,7 @@ ss
     }
     
     // ensure that the user is allowed to access this object
-    if (user && ([o isKindOfClass: [DicomStudy class]] || [o isKindOfClass: [DicomSeries class]])) // Too slow to check for DicomImage
+    if (user && ([o isKindOfClass: [DicomStudy class]] || [o isKindOfClass: [DicomSeries class]] || [o isKindOfClass: [DicomImage class]]))
     {
         DicomStudy *s = nil;
         
@@ -424,8 +424,7 @@ ss
             
             searchString = [newComponents componentsJoinedByString:@" "];
             
-            [search appendFormat:@"patientID BEGINSWITH[cd] '%@'", searchString]; // [c] is for 'case INsensitive' and [d] is to ignore accents (diacritic)
-            browsePredicate = [NSPredicate predicateWithFormat:search];
+            browsePredicate = [NSPredicate predicateWithFormat:@"patientID BEGINSWITH[cd] %@", searchString];
             
             if( searchString.length >= 2)
                 [PODFilter setObject: [searchString stringByAppendingString:@"*"] forKey: @"PatientID"];
@@ -446,8 +445,7 @@ ss
             
             searchString = [newComponents componentsJoinedByString:@" "];
             
-            [search appendFormat:@"accessionNumber BEGINSWITH[cd] '%@'", searchString]; // [c] is for 'case INsensitive' and [d] is to ignore accents (diacritic)
-            browsePredicate = [NSPredicate predicateWithFormat:search];
+            browsePredicate = [NSPredicate predicateWithFormat:@"accessionNumber BEGINSWITH[cd] %@", searchString];
             
             if( searchString.length >= 2)
                 [PODFilter setObject: [searchString stringByAppendingString:@"*"] forKey: @"AccessionNumber"];
@@ -2045,15 +2043,13 @@ const NSString* const GenerateMovieDicomImagesParamKey = @"dicomImageArray";
             }
         }
         
-        if( tokenFound == NO)
+        // Require a valid session token even when all three UIDs are supplied
+        if( tokenFound == NO && self.user == nil)
         {
-            if( [[parameters objectForKey:@"studyUID"] length] == 0 || [[parameters objectForKey:@"seriesUID"] length] == 0 || [[parameters objectForKey:@"objectUID"] length] == 0)
-            {
-                [NSThread sleepForTimeInterval: 1];
-                self.response.statusCode = 401;
-                [self.response setDataWithString:NSLocalizedString(@"Unauthorized WADO access - no valid token or incomplete request", NULL)];
-                return;
-            }
+            [NSThread sleepForTimeInterval: 1];
+            self.response.statusCode = 401;
+            [self.response setDataWithString:NSLocalizedString(@"Unauthorized WADO access - no valid token", NULL)];
+            return;
         }
     }
 	
