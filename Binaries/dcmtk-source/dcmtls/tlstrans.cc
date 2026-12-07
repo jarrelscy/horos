@@ -231,7 +231,11 @@ unsigned int DcmTLSConnection::getPeerCertificateLength()
   unsigned int result = 0;
   if (tlsConnection)
   {
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+    X509 *peerCert = SSL_get1_peer_certificate(tlsConnection);
+#else
     X509 *peerCert = SSL_get_peer_certificate(tlsConnection);
+#endif
     if (peerCert)
     {
       result = (unsigned int) i2d_X509(peerCert, NULL);
@@ -246,7 +250,11 @@ unsigned int DcmTLSConnection::getPeerCertificate(void *buf, unsigned int bufLen
   unsigned int result = 0;
   if (tlsConnection && buf)
   {
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+    X509 *peerCert = SSL_get1_peer_certificate(tlsConnection);
+#else
     X509 *peerCert = SSL_get_peer_certificate(tlsConnection);
+#endif
     if (peerCert)
     {
       unsigned int certSize = (unsigned int) i2d_X509(peerCert, NULL);
@@ -304,7 +312,13 @@ void DcmTLSConnection::dumpConnectionParameters(ostream &out)
       << "  Ciphersuite: " << SSL_CIPHER_get_name(SSL_get_current_cipher(tlsConnection))
       << ", version: " << SSL_CIPHER_get_version(SSL_get_current_cipher(tlsConnection))
       << ", encryption: " << SSL_CIPHER_get_bits(SSL_get_current_cipher(tlsConnection), NULL) << " bits" << endl;
-  DcmTLSTransportLayer::printX509Certificate(out, SSL_get_peer_certificate(tlsConnection));
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+  X509 *peerCert = SSL_get1_peer_certificate(tlsConnection);
+#else
+  X509 *peerCert = SSL_get_peer_certificate(tlsConnection);
+#endif
+  DcmTLSTransportLayer::printX509Certificate(out, peerCert);
+  if (peerCert) X509_free(peerCert);
   // out << "Certificate verification: " << X509_verify_cert_error_string(SSL_get_verify_result(tlsConnection)) << endl;
   return;
 }

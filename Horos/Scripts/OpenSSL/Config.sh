@@ -47,34 +47,7 @@ export CC=clang
 export CXX=clang
 export PERL=/usr/bin/perl
 
-configure_args=( --prefix="$TARGET_TEMP_DIR/Install" --openssldir="$TARGET_TEMP_DIR/Install" -w -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET )
-#cfs=($OTHER_CFLAGS)
-#cxxfs=($OTHER_CPLUSPLUSFLAGS)
-
-#args+=(-DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET")
-#args+=(-DCMAKE_OSX_ARCHITECTURES="$ARCHS")
-
-# ./Configure performs configuration; ./config is redundant and can fail under xcodebuild.
-
-#cfs+=(-Wno-sometimes-uninitialized)
-#cxxfs+=(-Wno-sometimes-uninitialized)
-
-#if [ ! -z "$CLANG_CXX_LIBRARY" ] && [ "$CLANG_CXX_LIBRARY" != 'compiler-default' ]; then
-#    cxxfs+=(-stdlib="$CLANG_CXX_LIBRARY")
-#fi
-#
-#if [ ! -z "$CLANG_CXX_LANGUAGE_STANDARD" ]; then
-#    cxxfs+=(-std="$CLANG_CXX_LANGUAGE_STANDARD")
-#fi
-
-#if [ ${#cfs[@]} -ne 0 ]; then
-#    cfss="${cfs[@]}"
-#    configure_args+=(-DCMAKE_C_FLAGS="$cfss")
-#fi
-#if [ ${#cxxfs[@]} -ne 0 ]; then
-#    cxxfss="${cxxfs[@]}"
-#    configure_args+=(-DCMAKE_CXX_FLAGS="$cxxfss")
-#fi
+configure_args=( --prefix="$TARGET_TEMP_DIR/Install" --openssldir="$TARGET_TEMP_DIR/Install" --libdir=lib -w -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET )
 
 cd "$cmake_dir"
 
@@ -92,10 +65,10 @@ rm -f "$cmake_dir/Makefile" "$cmake_dir/configdata.pm"
 
 set +e
 if [ "$CONFIGURATION" = 'Debug' ]; then
-    ./Configure "${configure_args[@]}" debug-darwin64-$arch-cc no-shared no-engine no-tests 2>&1 | tee "$cmake_dir/configure.log"
+    ./Configure "${configure_args[@]}" --debug "darwin64-$arch-cc" no-shared no-engine no-tests 2>&1 | tee "$cmake_dir/configure.log"
     configure_status=${PIPESTATUS[0]}
 else
-    ./Configure "${configure_args[@]}" darwin64-$arch-cc no-shared no-engine no-tests 2>&1 | tee "$cmake_dir/configure.log"
+    ./Configure "${configure_args[@]}" "darwin64-$arch-cc" no-shared no-engine no-tests 2>&1 | tee "$cmake_dir/configure.log"
     configure_status=${PIPESTATUS[0]}
 fi
 set -e

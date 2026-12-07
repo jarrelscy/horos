@@ -325,6 +325,7 @@
 	// 
 	// A typical application will call OpenSSL_add_all_algorithms() initially and EVP_cleanup() before exiting.
 	
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
 	OpenSSL_add_all_algorithms();
 	
 	// ERR_load_crypto_strings() registers the error strings for all libcrypto functions.
@@ -335,6 +336,7 @@
 	// However, this is not required when memory usage is an issue.
 	
 	ERR_load_crypto_strings();
+#endif
 }
 
 /**
@@ -358,11 +360,13 @@
 
 - (void)cleanupOpenSSL
 {
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
 	// EVP_cleanup() removes all ciphers and digests from the table.
 	EVP_cleanup();
 	
 	// ERR_free_strings() frees all previously loaded error strings.
     ERR_free_strings();
+#endif
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1107,16 +1111,33 @@
 
 + (NSData *)generateRSAPrivateKeyWithLength:(int)length
 {
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+    RSA *key = RSA_new();
+    BIGNUM *bne = BN_new();
+    if (!key || !bne || !BN_set_word(bne, RSA_F4) ||
+        !RSA_generate_key_ex(key, length, bne, NULL) ||
+        RSA_check_key(key) != 1)
+    {
+        if (bne) BN_free(bne);
+        if (key) RSA_free(key);
+        NSLog(@"RSA_generate_key_ex() failed");
+        return nil;
+    }
+    BN_free(bne);
+#else
     RSA *key = NULL;
     do {
         key = RSA_generate_key(length, RSA_F4, NULL, NULL);
     } while (1 != RSA_check_key(key));
+#endif
 
     BIO *bio = BIO_new(BIO_s_mem());
 
     if (!PEM_write_bio_RSAPrivateKey(bio, key, NULL, NULL, 0, NULL, NULL))
     {
         NSLog(@"cannot write private key to memory");
+        if (key) RSA_free(key);
+        if (bio) BIO_free(bio);
         return nil;
     }
     if (key) RSA_free(key);

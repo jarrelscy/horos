@@ -93,6 +93,13 @@
 							 @"TLS_DHE_DSS_WITH_AES_256_CBC_SHA",       
 							 @"TLS_DHE_RSA_WITH_AES_256_CBC_SHA",       
 							 @"TLS_DH_anon_WITH_AES_256_CBC_SHA",
+							 /* Modern TLS 1.2 AEAD ciphersuites (OpenSSL 3.x SECLEVEL=2 compatible) */
+							 @"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+							 @"TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+							 @"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+							 @"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+							 @"TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",
+							 @"TLS_DHE_RSA_WITH_AES_256_GCM_SHA384",
 							 nil];
 	return cipherSuites;
 }

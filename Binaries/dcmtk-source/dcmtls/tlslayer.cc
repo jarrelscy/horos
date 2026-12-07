@@ -146,6 +146,16 @@ static const DcmCipherSuiteList cipherSuiteList[] =
     {"TLS_DHE_DSS_WITH_AES_256_CBC_SHA",        TLS1_TXT_DHE_DSS_WITH_AES_256_SHA},
     {"TLS_DHE_RSA_WITH_AES_256_CBC_SHA",        TLS1_TXT_DHE_RSA_WITH_AES_256_SHA},
     {"TLS_DH_anon_WITH_AES_256_CBC_SHA",        TLS1_TXT_ADH_WITH_AES_256_SHA}
+#if OPENSSL_VERSION_NUMBER >= 0x10101000L
+    ,
+    /* Modern TLS 1.2 AEAD ciphersuites (OpenSSL 3.x SECLEVEL=2 compatible) */
+    {"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",   "ECDHE-RSA-AES128-GCM-SHA256"},
+    {"TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",   "ECDHE-RSA-AES256-GCM-SHA384"},
+    {"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "ECDHE-ECDSA-AES128-GCM-SHA256"},
+    {"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "ECDHE-ECDSA-AES256-GCM-SHA384"},
+    {"TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",     "DHE-RSA-AES128-GCM-SHA256"},
+    {"TLS_DHE_RSA_WITH_AES_256_GCM_SHA384",     "DHE-RSA-AES256-GCM-SHA384"}
+#endif
 #endif
 
 };
@@ -185,29 +195,47 @@ DcmTLSTransportLayer::DcmTLSTransportLayer(int networkRole, const char *randFile
 , canWriteRandseed(OFFalse)
 , privateKeyPasswd()
 {
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
    // the call to SSL_library_init was not needed in OpenSSL versions prior to 0.9.8,
    // but the API has been available at least since 0.9.5.
    SSL_library_init();
    SSL_load_error_strings();
-#if OPENSSL_VERSION_NUMBER < 0x10100000L
    SSLeay_add_all_algorithms();
 #endif
    seedPRNG(randFile);
 
-   SSL_METHOD *method = NULL;
+   const SSL_METHOD *method = NULL;
    switch (networkRole)
    {
      case DICOM_APPLICATION_ACCEPTOR: 
-       method = (SSL_METHOD *) TLSv1_server_method();
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+       method = TLS_server_method();
+#else
+       method = TLSv1_server_method();
+#endif
        break;
      case DICOM_APPLICATION_REQUESTOR:
-       method = (SSL_METHOD *) TLSv1_client_method();
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+       method = TLS_client_method();
+#else
+       method = TLSv1_client_method();
+#endif
        break;
      default:
-       method = (SSL_METHOD *) TLSv1_method();
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+       method = TLS_method();
+#else
+       method = TLSv1_method();
+#endif
        break;
    }
    transportLayerContext = SSL_CTX_new(method);
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+   if (transportLayerContext != NULL)
+   {
+      SSL_CTX_set_min_proto_version(transportLayerContext, TLS1_2_VERSION);
+   }
+#endif
 
 #ifdef DEBUG
    if (transportLayerContext == NULL)
@@ -225,11 +253,20 @@ DcmTLSTransportLayer::DcmTLSTransportLayer(int networkRole, const char *randFile
 OFBool DcmTLSTransportLayer::setTempDHParameters(const char *filename)
 {
   if ((filename==NULL)||(transportLayerContext==NULL)) return OFFalse;
-  DH *dh = NULL;
   BIO *bio = BIO_new_file(filename,"r");
   if (bio)
   {
-    dh = PEM_read_bio_DHparams(bio,NULL,NULL,NULL);
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+    EVP_PKEY *dh = PEM_read_bio_Parameters(bio, NULL);
+    BIO_free(bio);
+    if (dh)
+    {
+      if (SSL_CTX_set0_tmp_dh_pkey(transportLayerContext, dh) == 1)
+        return OFTrue;
+      EVP_PKEY_free(dh);
+    }
+#else
+    DH *dh = PEM_read_bio_DHparams(bio,NULL,NULL,NULL);
     BIO_free(bio);
     if (dh)
     {
@@ -237,6 +274,7 @@ OFBool DcmTLSTransportLayer::setTempDHParameters(const char *filename)
       DH_free(dh);
       return OFTrue;
     }
+#endif
   }
   return OFFalse;
 }
@@ -431,7 +469,11 @@ void DcmTLSTransportLayer::printX509Certificate(ostream &out, X509 *peerCertific
     char *bufptr = NULL;
     if (certValidNotBeforeBIO)
     {
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+      ASN1_TIME_print(certValidNotBeforeBIO, X509_get0_notBefore(peerCertificate));
+#else
       ASN1_UTCTIME_print(certValidNotBeforeBIO, X509_get_notBefore(peerCertificate));
+#endif
       BIO_write(certValidNotBeforeBIO,"\0",1);
       BIO_get_mem_data(certValidNotBeforeBIO, (char *)(&bufptr));
       if (bufptr) certValidNotBefore = bufptr;
@@ -441,7 +483,11 @@ void DcmTLSTransportLayer::printX509Certificate(ostream &out, X509 *peerCertific
     BIO *certValidNotAfterBIO  = BIO_new(BIO_s_mem());
     if (certValidNotAfterBIO)
     {
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+      ASN1_TIME_print(certValidNotAfterBIO, X509_get0_notAfter(peerCertificate));
+#else
       ASN1_UTCTIME_print(certValidNotAfterBIO, X509_get_notAfter(peerCertificate));
+#endif
       BIO_write(certValidNotAfterBIO,"\0",1);
       BIO_get_mem_data(certValidNotAfterBIO, (char *)(&bufptr));
       if (bufptr) certValidNotAfter = bufptr;
@@ -467,7 +513,11 @@ void DcmTLSTransportLayer::printX509Certificate(ostream &out, X509 *peerCertific
           /* nothing */
           break;
       }
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+      certPubKeyBits = EVP_PKEY_get_bits(pubkey);
+#else
       certPubKeyBits = EVP_PKEY_bits(pubkey);
+#endif
       EVP_PKEY_free(pubkey);
     } 
     out << "X.509v" << certVersion << " Certificate" << endl

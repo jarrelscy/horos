@@ -464,7 +464,11 @@ void errmsg(const char* msg, ...)
 			const char *current = NULL;
 			const char *currentOpenSSL;
 			
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+			static OFString opt_ciphersuites("ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384");
+#else
 			static OFString opt_ciphersuites(TLS1_TXT_RSA_WITH_AES_128_SHA ":" SSL3_TXT_RSA_DES_192_CBC3_SHA);
+#endif
 			opt_ciphersuites.clear();
 			
 			for (NSString *suite in _cipherSuites)
