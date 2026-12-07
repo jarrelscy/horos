@@ -46,6 +46,10 @@
 #import "VRView.h"
 
 #import "vtkHorosFixedPointVolumeRayCastMapper.h"
+#import "Metal/HorosMetalContext.h"
+#import "Metal/HorosMetal3DRenderer.h"
+#include <vtkPlaneCollection.h>
+#include <vector>
 
 #import "DCMCursor.h"
 #import "AppController.h"
@@ -295,6 +299,7 @@ public:
 
 @synthesize clipRangeActivated, projectionMode, clippingRangeThickness, keep3DRotateCentered, dontResetImage, renderingMode, currentOpacityArray, exportDCM, dcmSeriesString, bestRenderingMode;
 @synthesize lowResLODFactor, engine, lodDisplayed;
+@synthesize metal3DRenderer = _metal3DRenderer;
 
 
 - (BOOL) eventToPlugins: (NSEvent*) event
@@ -863,6 +868,8 @@ public:
             //        break;
     }
     
+    _metalTFDirty = YES;
+
     [self setBlendingFactor: blendingFactor];
     
     [self setWLWW: wl : ww];
@@ -1700,6 +1707,7 @@ public:
     volumeProperty->SetDiffuse(diffuse);
     volumeProperty->SetSpecular(specular);
     volumeProperty->SetSpecularPower(specularpower);
+    _metalTFDirty = YES;
 }
 
 - (void) getShadingValues:(float*) ambient :(float*) diffuse :(float*) specular :(float*) specularpower
@@ -2010,6 +2018,17 @@ public:
         
         blendingTextureMapper = nil;
         blendingVolumeMapper = nil;
+
+        _metal3DRenderer = nil;
+        _metalVolumeDirty = YES;
+        _metalTFDirty = YES;
+        _metalBlendVolumeDirty = NO;
+        _metalBlendTFDirty = NO;
+        _metalIsLowRes = NO;
+        _metalLutMin = 0.0f;
+        _metalLutMax = 1.0f;
+        _metalBlendLutMin = 0.0f;
+        _metalBlendLutMax = 1.0f;
         //		blendingShearWarpMapper = nil;
         
         noWaitDialog = NO;
@@ -2216,8 +2235,428 @@ public:
     return dict;
 }
 
+#pragma mark - Metal 3D Rendering
+
+- (BOOL)isMetal3DActive
+{
+    if (![HorosMetalContext useMetal3DRenderer] || ![HorosMetalContext isMetalAvailable])
+        return NO;
+
+    if (_metal3DRenderer == nil)
+        _metal3DRenderer = [[HorosMetal3DRenderer alloc] initWithView:self];
+
+    return (_metal3DRenderer != nil);
+}
+
+- (void)_syncMetalVolumeAndTFIfNeeded
+{
+    if (_metal3DRenderer == nil)
+        return;
+
+    // 1. Primary 3D volume texture
+    if (_metalVolumeDirty && (data != NULL || data8 != NULL) && [pixList count] > 0 && firstObject != nil)
+    {
+        NSUInteger nx = [firstObject pwidth];
+        NSUInteger ny = [firstObject pheight];
+        NSUInteger nz = [pixList count];
+
+        if (isRGB)
+        {
+            const uint8_t *rgbPtr = (data != NULL) ? (const uint8_t *)data : (const uint8_t *)data8;
+            if (rgbPtr != NULL)
+                [_metal3DRenderer uploadPrimaryVolumeARGB8:rgbPtr width:nx height:ny depth:nz];
+        }
+        else if (data != NULL)
+        {
+            [_metal3DRenderer uploadPrimaryVolumeFloat:data width:nx height:ny depth:nz];
+        }
+        else if (data8 != NULL)
+        {
+            [_metal3DRenderer uploadPrimaryVolumeUInt16:(const uint16_t *)data8 width:nx height:ny depth:nz];
+        }
+
+        _metalVolumeDirty = NO;
+    }
+
+    // 2. Primary 1D Transfer Function LUT (RGBA32Float, 4096 entries)
+    if (_metalTFDirty && colorTransferFunction != NULL && opacityTransferFunction != NULL)
+    {
+        double cRange[2] = {0.0, 0.0};
+        double oRange[2] = {0.0, 0.0};
+        colorTransferFunction->GetRange(cRange);
+        opacityTransferFunction->GetRange(oRange);
+
+        bool cValid = (cRange[1] > cRange[0]);
+        bool oValid = (oRange[1] > oRange[0]);
+        double minVal = 0.0;
+        double maxVal = 65535.0;
+        if (cValid && oValid)
+        {
+            minVal = (cRange[0] < oRange[0]) ? cRange[0] : oRange[0];
+            maxVal = (cRange[1] > oRange[1]) ? cRange[1] : oRange[1];
+        }
+        else if (cValid)
+        {
+            minVal = cRange[0];
+            maxVal = cRange[1];
+        }
+        else if (oValid)
+        {
+            minVal = oRange[0];
+            maxVal = oRange[1];
+        }
+        if (maxVal <= minVal)
+        {
+            minVal = 0.0;
+            maxVal = 65535.0;
+        }
+
+        const int N = 4096;
+        std::vector<double> rgbBuf((size_t)N * 3, 0.0);
+        std::vector<double> alphaBuf((size_t)N, 0.0);
+        colorTransferFunction->GetTable(minVal, maxVal, N, rgbBuf.data());
+        opacityTransferFunction->GetTable(minVal, maxVal, N, alphaBuf.data());
+
+        std::vector<float> rgba((size_t)N * 4);
+        for (int i = 0; i < N; i++)
+        {
+            rgba[(size_t)i * 4 + 0] = (float)rgbBuf[(size_t)i * 3 + 0];
+            rgba[(size_t)i * 4 + 1] = (float)rgbBuf[(size_t)i * 3 + 1];
+            rgba[(size_t)i * 4 + 2] = (float)rgbBuf[(size_t)i * 3 + 2];
+            rgba[(size_t)i * 4 + 3] = (float)alphaBuf[(size_t)i];
+        }
+
+        float lutMin = (float)minVal;
+        float lutMax = (float)maxVal;
+        [_metal3DRenderer uploadPrimaryTransferFunctionRGBA:rgba.data() count:N lutMin:lutMin lutMax:lutMax];
+        _metalLutMin = lutMin;
+        _metalLutMax = lutMax;
+        _metalTFDirty = NO;
+    }
+
+    // 3. Secondary blending/fusion volume & transfer function
+    if (blendingPixList == nil || blendingVolume == NULL)
+    {
+        if (_metal3DRenderer.hasBlendingVolume)
+            [_metal3DRenderer clearBlendingVolume];
+        _metalBlendVolumeDirty = NO;
+        _metalBlendTFDirty = NO;
+    }
+    else
+    {
+        if (_metalBlendVolumeDirty && blendingData != NULL && [blendingPixList count] > 0 && blendingFirstObject != nil)
+        {
+            [_metal3DRenderer uploadBlendingVolumeFloat:blendingData
+                                                  width:[blendingFirstObject pwidth]
+                                                 height:[blendingFirstObject pheight]
+                                                  depth:[blendingPixList count]];
+            _metalBlendVolumeDirty = NO;
+        }
+
+        if (_metalBlendTFDirty && blendingColorTransferFunction != NULL && blendingOpacityTransferFunction != NULL)
+        {
+            double bcRange[2] = {0.0, 0.0};
+            double boRange[2] = {0.0, 0.0};
+            blendingColorTransferFunction->GetRange(bcRange);
+            blendingOpacityTransferFunction->GetRange(boRange);
+
+            bool cValid = (bcRange[1] > bcRange[0]);
+            bool oValid = (boRange[1] > boRange[0]);
+            double minVal = 0.0;
+            double maxVal = 65535.0;
+            if (cValid && oValid)
+            {
+                minVal = (bcRange[0] < boRange[0]) ? bcRange[0] : boRange[0];
+                maxVal = (bcRange[1] > boRange[1]) ? bcRange[1] : boRange[1];
+            }
+            else if (cValid)
+            {
+                minVal = bcRange[0];
+                maxVal = bcRange[1];
+            }
+            else if (oValid)
+            {
+                minVal = boRange[0];
+                maxVal = boRange[1];
+            }
+            if (maxVal <= minVal)
+            {
+                minVal = 0.0;
+                maxVal = 65535.0;
+            }
+
+            const int N = 4096;
+            std::vector<double> rgbBuf((size_t)N * 3, 0.0);
+            std::vector<double> alphaBuf((size_t)N, 0.0);
+            blendingColorTransferFunction->GetTable(minVal, maxVal, N, rgbBuf.data());
+            blendingOpacityTransferFunction->GetTable(minVal, maxVal, N, alphaBuf.data());
+
+            std::vector<float> rgba((size_t)N * 4);
+            for (int i = 0; i < N; i++)
+            {
+                rgba[(size_t)i * 4 + 0] = (float)rgbBuf[(size_t)i * 3 + 0];
+                rgba[(size_t)i * 4 + 1] = (float)rgbBuf[(size_t)i * 3 + 1];
+                rgba[(size_t)i * 4 + 2] = (float)rgbBuf[(size_t)i * 3 + 2];
+                rgba[(size_t)i * 4 + 3] = (float)alphaBuf[(size_t)i];
+            }
+
+            float lutMin = (float)minVal;
+            float lutMax = (float)maxVal;
+            [_metal3DRenderer uploadBlendingTransferFunctionRGBA:rgba.data() count:N lutMin:lutMin lutMax:lutMax];
+            _metalBlendLutMin = lutMin;
+            _metalBlendLutMax = lutMax;
+            _metalBlendTFDirty = NO;
+        }
+    }
+}
+
+- (Horos3DRaycastUniforms)_buildMetalUniformsForWidth:(uint32_t)outW
+                                               height:(uint32_t)outH
+                                          bestQuality:(BOOL)bestQuality
+                                       writeFullDepth:(BOOL)writeFullDepth
+{
+    Horos3DRaycastUniforms u;
+    memset(&u, 0, sizeof(u));
+
+    u.outputWidth = (outW > 0) ? outW : 1u;
+    u.outputHeight = (outH > 0) ? outH : 1u;
+    u.writeFullDepth = writeFullDepth ? 1u : 0u;
+
+    // 1. Camera basis from VTK vtkCamera
+    if (aCamera != NULL)
+    {
+        double pos[3] = {0.0, 0.0, 1.0};
+        double focal[3] = {0.0, 0.0, 0.0};
+        double up[3] = {0.0, 1.0, 0.0};
+        double clipRange[2] = {0.1, 10000.0};
+        aCamera->GetPosition(pos);
+        aCamera->GetFocalPoint(focal);
+        aCamera->GetViewUp(up);
+        aCamera->GetClippingRange(clipRange);
+
+        simd_float3 camPos = simd_make_float3((float)pos[0], (float)pos[1], (float)pos[2]);
+        simd_float3 camFocal = simd_make_float3((float)focal[0], (float)focal[1], (float)focal[2]);
+        simd_float3 camUpIn = simd_make_float3((float)up[0], (float)up[1], (float)up[2]);
+
+        simd_float3 fwd = camFocal - camPos;
+        float fwdLen = simd_length(fwd);
+        fwd = (fwdLen > 1e-12f) ? (fwd / fwdLen) : simd_make_float3(0.0f, 0.0f, -1.0f);
+
+        simd_float3 right = simd_cross(fwd, camUpIn);
+        float rightLen = simd_length(right);
+        right = (rightLen > 1e-12f) ? (right / rightLen) : simd_make_float3(1.0f, 0.0f, 0.0f);
+
+        simd_float3 orthoUp = simd_cross(right, fwd);
+        float orthoUpLen = simd_length(orthoUp);
+        orthoUp = (orthoUpLen > 1e-12f) ? (orthoUp / orthoUpLen) : simd_make_float3(0.0f, 1.0f, 0.0f);
+
+        u.cameraPos = camPos;
+        u.cameraForward = fwd;
+        u.cameraRight = right;
+        u.cameraUp = orthoUp;
+        u.nearClip = (float)clipRange[0];
+        u.farClip = (float)clipRange[1];
+
+        float aspect = (float)u.outputWidth / (float)u.outputHeight;
+        BOOL isParallel = (aCamera->GetParallelProjection() != 0);
+        u.parallelProjection = isParallel ? 1u : 0u;
+        if (isParallel)
+        {
+            u.halfHeight = (float)aCamera->GetParallelScale();
+            u.halfWidth = u.halfHeight * aspect;
+        }
+        else
+        {
+            double fovRad = aCamera->GetViewAngle() * (M_PI / 180.0);
+            u.halfHeight = (float)tan(fovRad * 0.5);
+            u.halfWidth = u.halfHeight * aspect;
+        }
+    }
+
+    // 2. Primary volume world -> local transform
+    if (volume != NULL && volume->GetMatrix() != NULL)
+    {
+        vtkMatrix4x4 *mat = volume->GetMatrix();
+        double m[16];
+        for (int r = 0; r < 4; r++)
+            for (int c = 0; c < 4; c++)
+                m[r * 4 + c] = mat->Element[r][c];
+        u.worldToVolume = [HorosMetal3DRenderer simdInverseMatrixFromVTKRowMajor:m];
+    }
+    else
+    {
+        u.worldToVolume = matrix_identity_float4x4;
+    }
+
+    // 3. Volume dimensions, spacing, and VTK Z-extent offset
+    NSUInteger nx = firstObject ? [firstObject pwidth] : 1;
+    NSUInteger ny = firstObject ? [firstObject pheight] : 1;
+    NSUInteger nz = [pixList count];
+    NSUInteger nz_vtk = (nz > 2) ? (nz - 2) : nz;
+    if (nz_vtk == 0) nz_vtk = 1;
+
+    double spacing[3] = {1.0, 1.0, 1.0};
+    if (reader != NULL)
+        reader->GetDataSpacing(spacing);
+
+    u.volumeDims = simd_make_uint3((uint32_t)nx, (uint32_t)ny, (uint32_t)nz_vtk);
+    u.isRGB = isRGB ? 1u : 0u;
+    u.volumeSpacing = simd_make_float3((float)spacing[0], (float)spacing[1], (float)spacing[2]);
+    u.zStartOffset = (nz > 2) ? (float)spacing[2] : 0.0f;
+
+    // 4. Scalar normalization & LUT range
+    if (isRGB || (data == NULL && data8 != NULL))
+    {
+        u.scalarOffset = 0.0f;
+        u.valueFactor = 1.0f;
+    }
+    else
+    {
+        u.scalarOffset = OFFSET16;
+        u.valueFactor = valueFactor;
+    }
+    u.lutMin = _metalLutMin;
+    u.lutMax = _metalLutMax;
+
+    // 5. Blend mode (0=Composite, 1=MIP, 2=MinIP, 3=MeanIP)
+    switch (renderingMode)
+    {
+        case 1:  u.blendMode = Horos3DBlendModeMIP; break;
+        case 2:  u.blendMode = Horos3DBlendModeMinIP; break;
+        case 3:  u.blendMode = Horos3DBlendModeMeanIP; break;
+        default: u.blendMode = Horos3DBlendModeComposite; break;
+    }
+
+    // 6. Shading & opacity unit distance from volumeProperty
+    if (volumeProperty != NULL)
+    {
+        u.enableShading = (u.blendMode == Horos3DBlendModeComposite && volumeProperty->GetShade()) ? 1u : 0u;
+        u.ambient = (float)volumeProperty->GetAmbient();
+        u.diffuse = (float)volumeProperty->GetDiffuse();
+        u.specular = (float)volumeProperty->GetSpecular();
+        u.specularPower = (float)volumeProperty->GetSpecularPower();
+        u.opacityUnitDistance = (float)volumeProperty->GetScalarOpacityUnitDistance();
+        if (u.opacityUnitDistance <= 0.0f)
+            u.opacityUnitDistance = 1.0f;
+    }
+    else
+    {
+        u.enableShading = 0u;
+        u.ambient = 1.0f;
+        u.opacityUnitDistance = 1.0f;
+    }
+
+    // 7. Ray march step size
+    float sx = fmaxf((float)spacing[0], 1e-4f);
+    float sy = fmaxf((float)spacing[1], 1e-4f);
+    float sz = fmaxf((float)spacing[2], 1e-4f);
+    float minSpacing = fminf(sx, fminf(sy, sz));
+    u.stepSize = bestQuality ? (0.5f * minSpacing) : (_metalIsLowRes ? (1.25f * minSpacing) : (0.75f * minSpacing));
+
+    // 8. Background color
+    double bg[3] = {0.0, 0.0, 0.0};
+    if (aRenderer != NULL)
+        aRenderer->GetBackground(bg);
+    u.backgroundColor = simd_make_float4((float)bg[0], (float)bg[1], (float)bg[2], 1.0f);
+
+    // 9. World-space clipping planes from croppingBox or volumeMapper
+    u.numClipPlanes = 0u;
+    if (croppingBox != NULL && croppingBox->GetEnabled())
+    {
+        vtkPlanes *planes = vtkPlanes::New();
+        croppingBox->GetPlanes(planes);
+        int nPlanes = planes->GetNumberOfPlanes();
+        if (nPlanes > 6) nPlanes = 6;
+        uint32_t outIdx = 0u;
+        for (int i = 0; i < nPlanes; i++)
+        {
+            vtkPlane *p = planes->GetPlane(i);
+            if (p != NULL)
+            {
+                double o[3], n[3];
+                p->GetOrigin(o);
+                p->GetNormal(n);
+                u.clipPlanes[outIdx++] = simd_make_float4((float)n[0], (float)n[1], (float)n[2],
+                                                          -(float)(n[0]*o[0] + n[1]*o[1] + n[2]*o[2]));
+            }
+        }
+        u.numClipPlanes = outIdx;
+        planes->Delete();
+    }
+    else if (volumeMapper != NULL && volumeMapper->GetClippingPlanes() != NULL)
+    {
+        vtkPlaneCollection *pc = volumeMapper->GetClippingPlanes();
+        int nPlanes = pc->GetNumberOfItems();
+        if (nPlanes > 6) nPlanes = 6;
+        uint32_t outIdx = 0u;
+        pc->InitTraversal();
+        for (int i = 0; i < nPlanes; i++)
+        {
+            vtkPlane *p = pc->GetNextItem();
+            if (p != NULL)
+            {
+                double o[3], n[3];
+                p->GetOrigin(o);
+                p->GetNormal(n);
+                u.clipPlanes[outIdx++] = simd_make_float4((float)n[0], (float)n[1], (float)n[2],
+                                                          -(float)(n[0]*o[0] + n[1]*o[1] + n[2]*o[2]));
+            }
+        }
+        u.numClipPlanes = outIdx;
+    }
+
+    // 10. Optional secondary blending/fusion volume
+    if (blendingVolume != NULL && blendingPixList != nil && [blendingPixList count] > 0 &&
+        blendingFirstObject != nil && _metal3DRenderer != nil && _metal3DRenderer.hasBlendingVolume)
+    {
+        u.hasBlendingVolume = 1u;
+        if (blendingVolume->GetMatrix() != NULL)
+        {
+            vtkMatrix4x4 *bMat = blendingVolume->GetMatrix();
+            double bm[16];
+            for (int r = 0; r < 4; r++)
+                for (int c = 0; c < 4; c++)
+                    bm[r * 4 + c] = bMat->Element[r][c];
+            u.worldToBlendVolume = [HorosMetal3DRenderer simdInverseMatrixFromVTKRowMajor:bm];
+        }
+        else
+        {
+            u.worldToBlendVolume = matrix_identity_float4x4;
+        }
+
+        NSUInteger bnx = [blendingFirstObject pwidth];
+        NSUInteger bny = [blendingFirstObject pheight];
+        NSUInteger bnz = [blendingPixList count];
+        NSUInteger bnz_vtk = (bnz > 2) ? (bnz - 2) : bnz;
+        if (bnz_vtk == 0) bnz_vtk = 1;
+
+        double bSpacing[3] = {1.0, 1.0, 1.0};
+        if (blendingReader != NULL)
+            blendingReader->GetDataSpacing(bSpacing);
+
+        u.blendDims = simd_make_uint3((uint32_t)bnx, (uint32_t)bny, (uint32_t)bnz_vtk);
+        u.blendIsRGB = isBlendingRGB ? 1u : 0u;
+        u.blendSpacing = simd_make_float3((float)bSpacing[0], (float)bSpacing[1], (float)bSpacing[2]);
+        u.blendZStartOffset = (bnz > 2) ? (float)bSpacing[2] : 0.0f;
+        u.blendScalarOffset = blendingOFFSET16;
+        u.blendValueFactor = blendingValueFactor;
+        u.blendLutMin = _metalBlendLutMin;
+        u.blendLutMax = _metalBlendLutMax;
+        u.blendFactor = fminf(fmaxf(blendingFactor / 256.0f, 0.0f), 1.0f);
+        u.blendModeSecondary = (u.blendMode == Horos3DBlendModeMIP) ? 1u : 0u;
+    }
+
+    return u;
+}
+
 - (void) render
 {
+    if ([self isMetal3DActive] && volume != NULL && aCamera != NULL)
+    {
+        [self _syncMetalVolumeAndTFIfNeeded];
+        return;
+    }
+
     if( volumeMapper)
     {
         // Direct mapper renders can precede drawRect: (MPR, CPR and exports).
@@ -2296,7 +2735,33 @@ public:
         {
             [self computeOrientationText];
             
-            [super drawRect:aRect];
+            if ([self isMetal3DActive] && volume != NULL && aCamera != NULL)
+            {
+                [self _syncMetalVolumeAndTFIfNeeded];
+
+                CGFloat scale = (self.window != nil && self.window.backingScaleFactor > 0.0) ? self.window.backingScaleFactor : 1.0;
+                NSSize backingSize = [self convertRectToBacking:self.bounds].size;
+                if (backingSize.width < 1.0 || backingSize.height < 1.0)
+                    backingSize = NSMakeSize(fmax(1.0, self.bounds.size.width * scale), fmax(1.0, self.bounds.size.height * scale));
+
+                [_metal3DRenderer updateDrawableSize:backingSize contentsScale:scale];
+                [_metal3DRenderer setMetalVisible:YES];
+
+                Horos3DRaycastUniforms u = [self _buildMetalUniformsForWidth:(uint32_t)backingSize.width
+                                                                      height:(uint32_t)backingSize.height
+                                                                 bestQuality:NO
+                                                              writeFullDepth:NO];
+                if (![_metal3DRenderer renderToDrawableWithUniforms:u renderScale:(_metalIsLowRes ? 0.65f : 1.0f)])
+                {
+                    [_metal3DRenderer setMetalVisible:NO];
+                    [super drawRect:aRect];
+                }
+            }
+            else
+            {
+                [_metal3DRenderer setMetalVisible:NO];
+                [super drawRect:aRect];
+            }
         }
         
         catch (...)
@@ -2452,6 +2917,9 @@ public:
     
     [appliedCurves release];
     
+    [_metal3DRenderer release];
+    _metal3DRenderer = nil;
+
     // 3D Connexion SpaceNavigator: Make sure the framework is installed
 #if USE3DCONNEXION
     if(InstallConnexionHandlers != NULL)
@@ -5440,6 +5908,7 @@ public:
     blendingOpacityTransferFunction->BuildFunctionFromTable( blendingValueFactor*(blendingOFFSET16 + blendingWl-blendingWw/2), blendingValueFactor*(blendingOFFSET16 + blendingWl+blendingWw/2), 255, (double*) &alpha);
     blendingColorTransferFunction->BuildFunctionFromTable( blendingValueFactor*(blendingOFFSET16 + blendingWl-blendingWw/2), blendingValueFactor*(blendingOFFSET16 + blendingWl+blendingWw/2), 255, (double*) &blendingtable);
     
+    _metalBlendTFDirty = YES;
     [self setNeedsDisplay:YES];
 }
 
@@ -5490,6 +5959,7 @@ public:
         }
         blendingOpacityTransferFunction->BuildFunctionFromTable( blendingValueFactor*(blendingOFFSET16 + blendingWl-blendingWw/2), blendingValueFactor*(blendingOFFSET16 + blendingWl+blendingWw/2), 255, (double*) &alpha);
         
+        _metalBlendTFDirty = YES;
         [self setNeedsDisplay: YES];
     }
 }
@@ -5526,6 +5996,7 @@ public:
             blendingColorTransferFunction->BuildFunctionFromTable( blendingValueFactor*(blendingOFFSET16 + blendingWl-blendingWw/2), blendingValueFactor*(blendingOFFSET16 + blendingWl+blendingWw/2), 255, (double*) &blendingtable);
         }
         
+        _metalBlendTFDirty = YES;
         [self setNeedsDisplay:YES];
     }
 }
@@ -5583,6 +6054,7 @@ public:
     {
         opacityTransferFunction->AddPoint(end, pt.y / opacityAdapter);
     }
+    _metalTFDirty = YES;
     [self setNeedsDisplay:YES];
 }
 
@@ -5681,6 +6153,7 @@ public:
         }
     }
     
+    _metalTFDirty = YES;
     [self setNeedsDisplay:YES];
 }
 
@@ -5735,6 +6208,7 @@ public:
     //	if( [[NSUserDefaults standardUserDefaults] boolForKey: @"dontAutoCropScissors"] == NO)
     //		[self autoCroppingBox];
     
+    _metalTFDirty = YES;
     [self setNeedsDisplay:YES];
 }
 
@@ -6065,6 +6539,8 @@ public:
 
 - (void) setLODLow:(BOOL) l
 {
+    _metalIsLowRes = l;
+
     if( volumeMapper)
     {
         if( l)
@@ -6085,6 +6561,9 @@ public:
 
 -(void) setBlendingPixSource:(ViewerController*) bC
 {
+    _metalBlendVolumeDirty = YES;
+    _metalBlendTFDirty = YES;
+
     blendingController = bC;
     
     if( blendingController)
@@ -6299,12 +6778,17 @@ public:
         blendingVolumeMapper->Update();
         blendingVolume->SetMapper( blendingVolumeMapper);
         
+        _metalBlendVolumeDirty = YES;
+        _metalBlendTFDirty = YES;
         [self setNeedsDisplay:YES];
     }
 }
 
 -(void) movieChangeSource:(float*) volumeData showWait :(BOOL) showWait
 {
+    _metalVolumeDirty = YES;
+    _metalTFDirty = YES;
+
     WaitRendering	*www;
     
     if( showWait)
@@ -6509,6 +6993,9 @@ public:
 
 -(short) setPixSource:(NSMutableArray*)pix :(float*) volumeData
 {
+    _metalVolumeDirty = YES;
+    _metalTFDirty = YES;
+
     short   error = 0;
     long	i;
     
@@ -7093,6 +7580,82 @@ public:
     
     @try
     {
+        if (!blendingView && [self isMetal3DActive] && volume != NULL && aCamera != NULL)
+        {
+            [self _syncMetalVolumeAndTFIfNeeded];
+
+            NSRect boundsRect = [self bounds];
+            uint32_t targetW = (uint32_t)fmax(0.0, floor(boundsRect.size.width + 0.5));
+            uint32_t targetH = (uint32_t)fmax(0.0, floor(boundsRect.size.height + 0.5));
+            if ((targetW == 0 || targetH == 0) && aRenderer != NULL)
+            {
+                int *renSize = aRenderer->GetSize();
+                if (renSize != NULL)
+                {
+                    if (targetW == 0 && renSize[0] > 0) targetW = (uint32_t)renSize[0];
+                    if (targetH == 0 && renSize[1] > 0) targetH = (uint32_t)renSize[1];
+                }
+            }
+
+            if (targetW > 0 && targetH > 0)
+            {
+                if (firstObject.isRGB == NO && (renderingMode == 1 || renderingMode == 2 || renderingMode == 3))
+                {
+                    Horos3DRaycastUniforms u = [self _buildMetalUniformsForWidth:targetW
+                                                                          height:targetH
+                                                                     bestQuality:YES
+                                                                  writeFullDepth:YES];
+                    NSMutableData *depthData = nil;
+                    if ([_metal3DRenderer renderOffscreenWithUniforms:u outRGBA8:NULL outFullDepthFloat:&depthData] &&
+                        depthData != nil &&
+                        depthData.length >= (NSUInteger)targetW * (NSUInteger)targetH * sizeof(float))
+                    {
+                        float *outBuf = (float *)malloc(((size_t)targetW + 1) * ((size_t)targetH + 1) * sizeof(float));
+                        if (outBuf != NULL)
+                        {
+                            memcpy(outBuf, depthData.bytes, (size_t)targetW * (size_t)targetH * sizeof(float));
+                            *w = (long)targetW;
+                            *h = (long)targetH;
+                            *rgb = NO;
+                            return outBuf;
+                        }
+                    }
+                }
+                else
+                {
+                    Horos3DRaycastUniforms u = [self _buildMetalUniformsForWidth:targetW
+                                                                          height:targetH
+                                                                     bestQuality:YES
+                                                                  writeFullDepth:NO];
+                    NSMutableData *rgbaData = nil;
+                    if ([_metal3DRenderer renderOffscreenWithUniforms:u outRGBA8:&rgbaData outFullDepthFloat:NULL] &&
+                        rgbaData != nil &&
+                        rgbaData.length >= (NSUInteger)targetW * (NSUInteger)targetH * 4)
+                    {
+                        unsigned char *argbBuf = (unsigned char *)malloc(((size_t)targetW + 1) * ((size_t)targetH + 1) * 4 * sizeof(unsigned char));
+                        if (argbBuf != NULL)
+                        {
+                            const uint8_t *src = (const uint8_t *)rgbaData.bytes;
+                            unsigned char *dst = argbBuf;
+                            const size_t pixelCount = (size_t)targetW * (size_t)targetH;
+                            for (size_t i = 0; i < pixelCount; i++)
+                            {
+                                dst[0] = 255;
+                                dst[1] = src[0];
+                                dst[2] = src[1];
+                                dst[3] = src[2];
+                                src += 4;
+                                dst += 4;
+                            }
+                            *w = (long)targetW;
+                            *h = (long)targetH;
+                            *rgb = YES;
+                            return (float *)argbBuf;
+                        }
+                    }
+                }
+            }
+        }
         
         vtkHorosFixedPointVolumeRayCastMapper *mapper = nil;
         DCMPix *firstObj = nil;
@@ -7346,6 +7909,26 @@ public:
             *spp = 3;
             *bpp = 8;
             
+            if ([self isMetal3DActive] && volume != NULL && aCamera != NULL && *width > 0 && *height > 0)
+            {
+                [self _syncMetalVolumeAndTFIfNeeded];
+                Horos3DRaycastUniforms u = [self _buildMetalUniformsForWidth:(uint32_t)(*width)
+                                                                      height:(uint32_t)(*height)
+                                                                 bestQuality:YES
+                                                              writeFullDepth:NO];
+                int metalW = 0, metalH = 0;
+                buf = [_metal3DRenderer copyRenderedRGB24WithWidth:&metalW height:&metalH uniforms:u];
+                if (buf != NULL)
+                {
+                    *width = (long)metalW;
+                    *height = (long)metalH;
+                    *spp = 3;
+                    *bpp = 8;
+                }
+            }
+
+            if (buf == NULL)
+            {
             [self getVTKRenderWindow]->MakeCurrent();
             
             buf = (unsigned char*) malloc( *width * *height * 4 * *bpp/8);
@@ -7418,6 +8001,7 @@ public:
                 }
             }
             [NSOpenGLContext clearCurrentContext];
+            }
         }
     }
     @catch (NSException * e)
@@ -9032,6 +9616,7 @@ static NSString * const O2PasteboardTypeEventModifierFlags = @"com.opensource.os
         [appliedCurves release];
         appliedCurves = [[NSArchiver archivedDataWithRootObject: clut] retain];
         appliedResolution = lowRes;
+        _metalTFDirty = YES;
         
         if( volumeMapper)
         {

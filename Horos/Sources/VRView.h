@@ -197,6 +197,7 @@ typedef char* VTKStereoVRView;
 @class Camera;
 @class VRController;
 @class OSIVoxel;
+@class HorosMetal3DRenderer;
 
 #import "CLUTOpacityView.h"
 
@@ -412,6 +413,15 @@ typedef char* VTKStereoVRView;
 	BOOL dontResetImage, keep3DRotateCentered;
 	int fullDepthMode, fullDepthEngineCopy;
 	
+	HorosMetal3DRenderer			*_metal3DRenderer;
+	BOOL							_metalVolumeDirty;
+	BOOL							_metalTFDirty;
+	BOOL							_metalBlendVolumeDirty;
+	BOOL							_metalBlendTFDirty;
+	BOOL							_metalIsLowRes;
+	float							_metalLutMin, _metalLutMax;
+	float							_metalBlendLutMin, _metalBlendLutMax;
+
 #ifdef _STEREO_VISION_
 	//Added SilvanWidmer 10-08-09
 	NSWindow						*LeftFullScreenWindow; 
@@ -441,6 +451,9 @@ typedef char* VTKStereoVRView;
 @property (readonly) NSArray* currentOpacityArray;
 @property (retain) DICOMExport *exportDCM;
 @property (retain) NSString *dcmSeriesString;
+@property (nonatomic, readonly) HorosMetal3DRenderer *metal3DRenderer;
+
+- (BOOL)isMetal3DActive;
 
 + (void) testGraphicBoard;
 //+ (BOOL) getCroppingBox:(double*) a :(vtkVolume *) volume :(vtkBoxWidget*) croppingBox;

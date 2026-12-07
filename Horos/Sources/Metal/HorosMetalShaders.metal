@@ -355,15 +355,14 @@ kernel void vr_raycast_kernel(
 
                             float3 grad = float3(gx, gy, gz);
                             float gradLen = length(grad);
-                            float shade = u.ambient;
-                            if (gradLen > 1e-6f) {
+                            if (gradLen > 1e-4f) {
                                 float3 N = grad / gradLen;
                                 float ndotl = abs(dot(N, localViewDir));
-                                shade = u.ambient
-                                      + u.diffuse * ndotl
-                                      + u.specular * pow(ndotl, max(u.specularPower, 1.0f));
+                                float spec = u.specular * pow(ndotl, max(u.specularPower, 1.0f));
+                                rgb = clamp(rgb * (u.ambient + u.diffuse * ndotl) + float3(spec), 0.0f, 1.0f);
+                            } else {
+                                rgb = clamp(rgb * u.ambient, 0.0f, 1.0f);
                             }
-                            rgb = clamp(rgb * shade, 0.0f, 1.0f);
                         }
 
                         accumRGB += (1.0f - accumA) * rgb * a;
@@ -396,8 +395,8 @@ kernel void vr_raycast_kernel(
                 if (hasSample) {
                     float lutU = clamp((maxS - u.lutMin) / lutDenom, 0.0f, 1.0f);
                     float4 tf = primaryLUT.sample(lutSampler, lutU);
-                    accumRGB = tf.rgb;
-                    accumA = 1.0f;
+                    accumA = clamp(tf.a, 0.0f, 1.0f);
+                    accumRGB = tf.rgb * accumA;
                     fullDepthVal = maxRaw;
                 }
             }
@@ -423,8 +422,8 @@ kernel void vr_raycast_kernel(
                 if (hasSample) {
                     float lutU = clamp((minS - u.lutMin) / lutDenom, 0.0f, 1.0f);
                     float4 tf = primaryLUT.sample(lutSampler, lutU);
-                    accumRGB = tf.rgb;
-                    accumA = 1.0f;
+                    accumA = clamp(tf.a, 0.0f, 1.0f);
+                    accumRGB = tf.rgb * accumA;
                     fullDepthVal = minRaw;
                 }
             }
