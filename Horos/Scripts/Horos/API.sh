@@ -25,4 +25,14 @@ done
 cd "$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH/OsiriX Headers.framework"
 sed -i '' "s/org.horosproject.OsiriX\ Headers/org.horosproject.OsiriXHeaders/" "Versions/A/Resources/Info.plist"
 
+# The copies above were made from the already-signed Horos.framework and then
+# modified (renamed binary, edited Info.plist), which invalidates their
+# signatures. Re-sign them with the identity Xcode resolved for this build.
+if [ "$CODE_SIGNING_ALLOWED" != "NO" ] && [ -n "$EXPANDED_CODE_SIGN_IDENTITY" ]; then
+    for alt in "${alts[@]}"; do
+        codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime --timestamp=none \
+            "$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH/$alt.framework/Versions/A"
+    done
+fi
+
 exit 0
