@@ -34,7 +34,7 @@ rm -Rf "$cmake_dir.tmp" "$install_dir.tmp"
 mkdir -p "$cmake_dir";
 
 export CC=clang
-export CXX=clang
+export CXX=clang++
 
 args=( "$source_dir" )
 cfs=( $OTHER_CFLAGS )
@@ -44,9 +44,11 @@ args+=(-DGDCM_DOCUMENTATION=OFF)
 args+=(-DGDCM_BUILD_TESTING=OFF)
 args+=(-DGDCM_BUILD_DOCBOOK_MANPAGES=OFF)
 
+args+=(-DGDCM_USE_SYSTEM_ZLIB=ON)
+args+=(-DGDCM_USE_SYSTEM_EXPAT=ON)
 args+=(-DGDCM_USE_SYSTEM_OPENJPEG=ON)
 
-args+=(-DCMAKE_IGNORE_PATH="/opt/local/include;/opt/local/lib")
+args+=(-DCMAKE_IGNORE_PATH="/opt/local/include;/opt/local/lib;/opt/homebrew/include;/opt/homebrew/lib")
 
 openjpeg_install="$CONFIGURATION_TEMP_DIR/OpenJPEG.build/Install"
 export PKG_CONFIG_PATH="$openjpeg_install/lib/pkgconfig"
@@ -54,16 +56,8 @@ openjpeg_include="$openjpeg_install/include/openjpeg-2.5"
 if [ ! -d "$openjpeg_include" ]; then
     openjpeg_include="$openjpeg_install/include/OpenJPEG"
 fi
-if [ ! -d "$openjpeg_include" ]; then
-    openjpeg_include="$openjpeg_install/include/openjpeg-2.3"
-fi
 args+=(-DOPENJPEG_LIBRARIES="$openjpeg_install/lib/libopenjp2.a")
 args+=(-DOPENJPEG_INCLUDE_DIRS="$openjpeg_include")
-
-# currently, GDCM 2.8.3 uses CharLS 1.1, using our CharLS 2.0.0 won't compile
-#args+=(-DGDCM_USE_SYSTEM_CHARLS=ON)
-#cfs+=( -framework CharLS -F"$TARGET_BUILD_DIR" )
-#cxxfs+=( -framework CharLS -F"$TARGET_BUILD_DIR" )
 
 args+=(-DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET")
 args+=(-DCMAKE_OSX_ARCHITECTURES="$ARCHS")
@@ -82,7 +76,11 @@ if [ ! -z "$CLANG_CXX_LIBRARY" ] && [ "$CLANG_CXX_LIBRARY" != 'compiler-default'
 fi
 
 if [ ! -z "$CLANG_CXX_LANGUAGE_STANDARD" ]; then
-    cxxfs+=(-std="$CLANG_CXX_LANGUAGE_STANDARD")
+    cxxstd="$CLANG_CXX_LANGUAGE_STANDARD"
+    if [ "$cxxstd" = "c++0x" ]; then
+        cxxstd="c++11"
+    fi
+    cxxfs+=(-std="$cxxstd")
 fi
 
 if [ ${#cfs[@]} -ne 0 ]; then
