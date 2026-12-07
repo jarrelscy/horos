@@ -38,6 +38,7 @@
 #import "CPRProjectionOperation.h"
 #include <Accelerate/Accelerate.h>
 #import "CPRVolumeData.h"
+#import "Metal/HorosMetalCompute.h"
 
 @implementation CPRProjectionOperation
 
@@ -85,37 +86,60 @@
 		
 		pixelsPerPlane = _volumeData.pixelsWide * _volumeData.pixelsHigh;
 		floatBytes = malloc(sizeof(float) * pixelsPerPlane);
+		if (floatBytes == NULL) {
+			return;
+		}
 				
 		if ([_volumeData aquireInlineBuffer:&inlineBuffer]) {
-			memcpy(floatBytes, CPRVolumeDataFloatBytes(&inlineBuffer), sizeof(float) * pixelsPerPlane);
-			switch (_projectionMode) {
-				case CPRProjectionModeMIP:
-					for (i = 1; i < _volumeData.pixelsDeep; i++) {
-						if ([self isCancelled]) {
-							break;
+			BOOL usedMetal = NO;
+			if (inlineBuffer.floatBytes != NULL &&
+				_volumeData.pixelsDeep > 1 &&
+				(_projectionMode == CPRProjectionModeMIP ||
+				 _projectionMode == CPRProjectionModeMinIP ||
+				 _projectionMode == CPRProjectionModeMean) &&
+				[HorosMetalCompute isAvailable])
+			{
+				uint32_t metalProj = (_projectionMode == CPRProjectionModeMIP) ? 1 :
+									 (_projectionMode == CPRProjectionModeMinIP) ? 2 : 3;
+				usedMetal = [HorosMetalCompute projectSlab:CPRVolumeDataFloatBytes(&inlineBuffer)
+													 width:_volumeData.pixelsWide
+													height:_volumeData.pixelsHigh
+													 depth:_volumeData.pixelsDeep
+													  mode:metalProj
+													output:floatBytes];
+			}
+
+			if (!usedMetal) {
+				memcpy(floatBytes, CPRVolumeDataFloatBytes(&inlineBuffer), sizeof(float) * pixelsPerPlane);
+				switch (_projectionMode) {
+					case CPRProjectionModeMIP:
+						for (i = 1; i < _volumeData.pixelsDeep; i++) {
+							if ([self isCancelled]) {
+								break;
+							}
+							vDSP_vmax(floatBytes, 1, (float *)CPRVolumeDataFloatBytes(&inlineBuffer) + (i * pixelsPerPlane), 1, floatBytes, 1, pixelsPerPlane);
 						}
-						vDSP_vmax(floatBytes, 1, (float *)CPRVolumeDataFloatBytes(&inlineBuffer) + (i * pixelsPerPlane), 1, floatBytes, 1, pixelsPerPlane);
-					}
-					break;
-				case CPRProjectionModeMinIP:
-					for (i = 1; i < _volumeData.pixelsDeep; i++) {
-						if ([self isCancelled]) {
-							break;
-						}					
-						vDSP_vmin(floatBytes, 1, (float *)CPRVolumeDataFloatBytes(&inlineBuffer) + (i * pixelsPerPlane), 1, floatBytes, 1, pixelsPerPlane);
-					}
-					break;
-				case CPRProjectionModeMean:
-					for (i = 1; i < _volumeData.pixelsDeep; i++) {
-						if ([self isCancelled]) {
-							break;
-						}					
-						floati = i;
-						vDSP_vavlin((float *)CPRVolumeDataFloatBytes(&inlineBuffer) + (i * pixelsPerPlane), 1, &floati, floatBytes, 1, pixelsPerPlane);
-					}
-					break;
-				default:
-					break;
+						break;
+					case CPRProjectionModeMinIP:
+						for (i = 1; i < _volumeData.pixelsDeep; i++) {
+							if ([self isCancelled]) {
+								break;
+							}
+							vDSP_vmin(floatBytes, 1, (float *)CPRVolumeDataFloatBytes(&inlineBuffer) + (i * pixelsPerPlane), 1, floatBytes, 1, pixelsPerPlane);
+						}
+						break;
+					case CPRProjectionModeMean:
+						for (i = 1; i < _volumeData.pixelsDeep; i++) {
+							if ([self isCancelled]) {
+								break;
+							}
+							floati = i;
+							vDSP_vavlin((float *)CPRVolumeDataFloatBytes(&inlineBuffer) + (i * pixelsPerPlane), 1, &floati, floatBytes, 1, pixelsPerPlane);
+						}
+						break;
+					default:
+						break;
+				}
 			}
 		}
 		[_volumeData releaseInlineBuffer:&inlineBuffer];

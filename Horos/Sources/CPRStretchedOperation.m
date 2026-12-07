@@ -44,6 +44,7 @@
 #import "CPRVolumeData.h"
 #import "CPRHorizontalFillOperation.h"
 #import "CPRProjectionOperation.h"
+#import "Metal/HorosMetalCompute.h"
 #include <libkern/OSAtomic.h>
 
 static const NSUInteger FILL_HEIGHT = 40;
@@ -170,24 +171,18 @@ static NSOperationQueue *_stretchedOperationFillQueue = nil;
             numVectors = pixelsWide;
             _sampleSpacing = projectedBezierLength / (CGFloat)pixelsWide;
             
-            _floatBytes = malloc(sizeof(float) * pixelsWide * pixelsHigh * pixelsDeep);
             vectors = malloc(sizeof(N3Vector) * pixelsWide);
-            fillVectors = malloc(sizeof(N3Vector) * pixelsWide);
             fillNormals = malloc(sizeof(N3Vector) * pixelsWide);
             tangents = malloc(sizeof(N3Vector) * pixelsWide);
             normals = malloc(sizeof(N3Vector) * pixelsWide);
             inSlabNormals = malloc(sizeof(N3Vector) * pixelsWide);
             
-            if (_floatBytes == NULL || vectors == NULL || fillVectors == NULL || fillNormals == NULL || tangents == NULL || normals == NULL || inSlabNormals == NULL) {
-                free(_floatBytes);
+            if (vectors == NULL || fillNormals == NULL || tangents == NULL || normals == NULL || inSlabNormals == NULL) {
                 free(vectors);
-                free(fillVectors);
                 free(fillNormals);
                 free(tangents);
                 free(normals);
                 free(inSlabNormals);
-                
-                _floatBytes = NULL;
                 
                 [self willChangeValueForKey:@"didFail"];
                 [self willChangeValueForKey:@"isFinished"];
@@ -238,6 +233,144 @@ static NSOperationQueue *_stretchedOperationFillQueue = nil;
             N3VectorCrossProductWithVectors(inSlabNormals, tangents, pixelsWide);
             N3VectorScalarMultiplyVectors([self _slabSampleDistance], inSlabNormals, pixelsWide);
             
+            {
+                CPRInterpolationMode interpMode = self.request.interpolationMode;
+                CPRProjectionMode projMode = self.request.projectionMode;
+                if ([HorosMetalCompute isAvailable] && ![self isCancelled] &&
+                    pixelsWide > 0 && pixelsHigh > 0 && pixelsDeep > 0 &&
+                    (interpMode == CPRInterpolationModeLinear ||
+                     interpMode == CPRInterpolationModeNearestNeighbor ||
+                     interpMode == CPRInterpolationModeCubic) &&
+                    (projMode == CPRProjectionModeNone ||
+                     projMode == CPRProjectionModeMIP ||
+                     projMode == CPRProjectionModeMinIP ||
+                     projMode == CPRProjectionModeMean))
+                {
+                    CPRVolumeDataInlineBuffer inlineBuffer;
+                    BOOL metalOK = NO;
+                    uint32_t metalProj = (projMode == CPRProjectionModeMIP) ? 1 :
+                                         (projMode == CPRProjectionModeMinIP) ? 2 :
+                                         (projMode == CPRProjectionModeMean) ? 3 : 0;
+                    NSUInteger outDepth = (metalProj == 0) ? (NSUInteger)pixelsDeep : 1;
+                    float *outBytes = NULL;
+
+                    if ([self.volumeData aquireInlineBuffer:&inlineBuffer] && inlineBuffer.floatBytes != NULL) {
+                        float *baseVecs3 = (float *)malloc(sizeof(float) * (size_t)pixelsWide * 3);
+                        float *rowNorms3 = (float *)malloc(sizeof(float) * (size_t)pixelsWide * 3);
+                        float *slabNorms3 = (float *)malloc(sizeof(float) * (size_t)pixelsWide * 3);
+                        outBytes = (float *)malloc(sizeof(float) * (size_t)pixelsWide * (size_t)pixelsHigh * outDepth);
+
+                        if (baseVecs3 != NULL && rowNorms3 != NULL && slabNorms3 != NULL && outBytes != NULL) {
+                            N3AffineTransform volTransform = inlineBuffer.volumeTransform;
+                            N3AffineTransform linearTransform = volTransform;
+                            linearTransform.m41 = linearTransform.m42 = linearTransform.m43 = 0.0;
+
+                            for (i = 0; i < pixelsWide; i++) {
+                                N3Vector bv = N3VectorApplyTransform(vectors[i], volTransform);
+                                N3Vector rn = N3VectorApplyTransform(fillNormals[i], linearTransform);
+                                N3Vector sn = N3VectorApplyTransform(inSlabNormals[i], linearTransform);
+                                baseVecs3[i * 3 + 0] = (float)bv.x;
+                                baseVecs3[i * 3 + 1] = (float)bv.y;
+                                baseVecs3[i * 3 + 2] = (float)bv.z;
+                                rowNorms3[i * 3 + 0] = (float)rn.x;
+                                rowNorms3[i * 3 + 1] = (float)rn.y;
+                                rowNorms3[i * 3 + 2] = (float)rn.z;
+                                slabNorms3[i * 3 + 0] = (float)sn.x;
+                                slabNorms3[i * 3 + 1] = (float)sn.y;
+                                slabNorms3[i * 3 + 2] = (float)sn.z;
+                            }
+
+                            float yOff = -(float)(pixelsHigh - 1) * 0.5f;
+                            float zOff = -(float)(pixelsDeep - 1) * 0.5f;
+
+                            metalOK = [HorosMetalCompute fillAndProjectCPRVolume:inlineBuffer.floatBytes
+                                                                        volWidth:inlineBuffer.pixelsWide
+                                                                       volHeight:inlineBuffer.pixelsHigh
+                                                                        volDepth:inlineBuffer.pixelsDeep
+                                                                     outOfBounds:inlineBuffer.outOfBoundsValue
+                                                                     baseVectors:baseVecs3
+                                                                      rowNormals:rowNorms3
+                                                                     slabNormals:slabNorms3
+                                                                        outWidth:(NSUInteger)pixelsWide
+                                                                       outHeight:(NSUInteger)pixelsHigh
+                                                                       slabDepth:(NSUInteger)pixelsDeep
+                                                                   yCenterOffset:yOff
+                                                                   zCenterOffset:zOff
+                                                                      interpMode:(uint32_t)interpMode
+                                                                     projectMode:metalProj
+                                                                          output:outBytes];
+                        }
+
+                        free(baseVecs3);
+                        free(rowNorms3);
+                        free(slabNorms3);
+                    }
+                    [self.volumeData releaseInlineBuffer:&inlineBuffer];
+
+                    if (metalOK) {
+                        N3AffineTransform volumeTransform = N3AffineTransformMakeScale(1.0/_sampleSpacing, 1.0/_sampleSpacing, 1.0/[self _slabSampleDistance]);
+                        if (metalProj != 0) {
+                            volumeTransform = N3AffineTransformConcat(volumeTransform, N3AffineTransformMakeScale(1.0, 1.0, 1.0/(CGFloat)pixelsDeep));
+                        }
+                        CPRVolumeData *generatedVolume = [[CPRVolumeData alloc] initWithFloatBytesNoCopy:outBytes
+                                                                                              pixelsWide:(NSUInteger)pixelsWide
+                                                                                              pixelsHigh:(NSUInteger)pixelsHigh
+                                                                                              pixelsDeep:outDepth
+                                                                                         volumeTransform:volumeTransform
+                                                                                        outOfBoundsValue:_volumeData.outOfBoundsValue
+                                                                                            freeWhenDone:YES];
+                        self.generatedVolume = generatedVolume;
+                        [generatedVolume release];
+
+                        free(vectors);
+                        free(fillNormals);
+                        free(tangents);
+                        free(normals);
+                        free(inSlabNormals);
+                        N3BezierCoreRelease(flattenedBezierCore);
+                        N3BezierCoreRelease(projectedBezierCore);
+
+                        [self willChangeValueForKey:@"isFinished"];
+                        [self willChangeValueForKey:@"isExecuting"];
+                        _operationExecuting = NO;
+                        _operationFinished = YES;
+                        [self didChangeValueForKey:@"isExecuting"];
+                        [self didChangeValueForKey:@"isFinished"];
+                        return;
+                    } else {
+                        free(outBytes);
+                    }
+                }
+            }
+
+            _floatBytes = malloc(sizeof(float) * pixelsWide * pixelsHigh * pixelsDeep);
+            fillVectors = malloc(sizeof(N3Vector) * pixelsWide);
+            if (_floatBytes == NULL || fillVectors == NULL) {
+                free(_floatBytes);
+                free(vectors);
+                free(fillVectors);
+                free(fillNormals);
+                free(tangents);
+                free(normals);
+                free(inSlabNormals);
+
+                _floatBytes = NULL;
+
+                [self willChangeValueForKey:@"didFail"];
+                [self willChangeValueForKey:@"isFinished"];
+                [self willChangeValueForKey:@"isExecuting"];
+                _operationExecuting = NO;
+                _operationFinished = YES;
+                _operationFailed = YES;
+                [self didChangeValueForKey:@"isExecuting"];
+                [self didChangeValueForKey:@"isFinished"];
+                [self didChangeValueForKey:@"didFail"];
+
+                N3BezierCoreRelease(flattenedBezierCore);
+                N3BezierCoreRelease(projectedBezierCore);
+                return;
+            }
+
             fillOperations = [NSMutableSet set];
             
             for (z = 0; z < pixelsDeep; z++) {

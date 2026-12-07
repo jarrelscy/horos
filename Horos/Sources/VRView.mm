@@ -290,6 +290,9 @@ public:
 
 
 @implementation VRView
+{
+    HorosMetal3DRenderer *_metal3DBlendingRenderer;
+}
 
 #ifdef _STEREO_VISION_
 //added SilvanWidmer
@@ -2020,6 +2023,7 @@ public:
         blendingVolumeMapper = nil;
 
         _metal3DRenderer = nil;
+        _metal3DBlendingRenderer = nil;
         _metalVolumeDirty = YES;
         _metalTFDirty = YES;
         _metalBlendVolumeDirty = NO;
@@ -2339,17 +2343,36 @@ public:
     {
         if (_metal3DRenderer.hasBlendingVolume)
             [_metal3DRenderer clearBlendingVolume];
+        [_metal3DBlendingRenderer release];
+        _metal3DBlendingRenderer = nil;
         _metalBlendVolumeDirty = NO;
         _metalBlendTFDirty = NO;
     }
     else
     {
-        if (_metalBlendVolumeDirty && blendingData != NULL && [blendingPixList count] > 0 && blendingFirstObject != nil)
+        if (_metal3DBlendingRenderer == nil)
+            _metal3DBlendingRenderer = [[HorosMetal3DRenderer alloc] initWithView:self];
+
+        if ((_metalBlendVolumeDirty || (_metal3DBlendingRenderer != nil && !_metal3DBlendingRenderer.hasPrimaryVolume)) &&
+            blendingData != NULL && [blendingPixList count] > 0 && blendingFirstObject != nil)
         {
-            [_metal3DRenderer uploadBlendingVolumeFloat:blendingData
-                                                  width:[blendingFirstObject pwidth]
-                                                 height:[blendingFirstObject pheight]
-                                                  depth:[blendingPixList count]];
+            NSUInteger bnx = [blendingFirstObject pwidth];
+            NSUInteger bny = [blendingFirstObject pheight];
+            NSUInteger bnz = [blendingPixList count];
+            if (_metalBlendVolumeDirty)
+            {
+                [_metal3DRenderer uploadBlendingVolumeFloat:blendingData
+                                                      width:bnx
+                                                     height:bny
+                                                      depth:bnz];
+            }
+            if (_metal3DBlendingRenderer != nil)
+            {
+                if (isBlendingRGB)
+                    [_metal3DBlendingRenderer uploadPrimaryVolumeARGB8:(const uint8_t *)blendingData width:bnx height:bny depth:bnz];
+                else
+                    [_metal3DBlendingRenderer uploadPrimaryVolumeFloat:blendingData width:bnx height:bny depth:bnz];
+            }
             _metalBlendVolumeDirty = NO;
         }
 
@@ -2403,6 +2426,7 @@ public:
             float lutMin = (float)minVal;
             float lutMax = (float)maxVal;
             [_metal3DRenderer uploadBlendingTransferFunctionRGBA:rgba.data() count:N lutMin:lutMin lutMax:lutMax];
+            [_metal3DBlendingRenderer uploadPrimaryTransferFunctionRGBA:rgba.data() count:N lutMin:lutMin lutMax:lutMax];
             _metalBlendLutMin = lutMin;
             _metalBlendLutMax = lutMax;
             _metalBlendTFDirty = NO;
@@ -2649,6 +2673,112 @@ public:
     return u;
 }
 
+- (Horos3DRaycastUniforms)_buildMetalBlendingUniformsForWidth:(uint32_t)outW
+                                                       height:(uint32_t)outH
+                                                  bestQuality:(BOOL)bestQuality
+                                               writeFullDepth:(BOOL)writeFullDepth
+{
+    Horos3DRaycastUniforms u = [self _buildMetalUniformsForWidth:outW
+                                                          height:outH
+                                                     bestQuality:bestQuality
+                                                  writeFullDepth:writeFullDepth];
+    u.hasBlendingVolume = 0u;
+
+    if (blendingVolume != NULL && blendingVolume->GetMatrix() != NULL)
+    {
+        vtkMatrix4x4 *bMat = blendingVolume->GetMatrix();
+        double bm[16];
+        for (int r = 0; r < 4; r++)
+            for (int c = 0; c < 4; c++)
+                bm[r * 4 + c] = bMat->Element[r][c];
+        u.worldToVolume = [HorosMetal3DRenderer simdInverseMatrixFromVTKRowMajor:bm];
+    }
+    else
+    {
+        u.worldToVolume = matrix_identity_float4x4;
+    }
+
+    NSUInteger bnx = blendingFirstObject ? [blendingFirstObject pwidth] : 1;
+    NSUInteger bny = blendingFirstObject ? [blendingFirstObject pheight] : 1;
+    NSUInteger bnz = [blendingPixList count];
+    NSUInteger bnz_vtk = (bnz > 2) ? (bnz - 2) : bnz;
+    if (bnz_vtk == 0) bnz_vtk = 1;
+
+    double bSpacing[3] = {1.0, 1.0, 1.0};
+    if (blendingReader != NULL)
+        blendingReader->GetDataSpacing(bSpacing);
+
+    u.volumeDims = simd_make_uint3((uint32_t)bnx, (uint32_t)bny, (uint32_t)bnz_vtk);
+    u.isRGB = isBlendingRGB ? 1u : 0u;
+    u.volumeSpacing = simd_make_float3((float)bSpacing[0], (float)bSpacing[1], (float)bSpacing[2]);
+    u.zStartOffset = (bnz > 2) ? (float)bSpacing[2] : 0.0f;
+
+    if (isBlendingRGB)
+    {
+        u.scalarOffset = 0.0f;
+        u.valueFactor = 1.0f;
+    }
+    else
+    {
+        u.scalarOffset = blendingOFFSET16;
+        u.valueFactor = blendingValueFactor;
+    }
+    u.lutMin = _metalBlendLutMin;
+    u.lutMax = _metalBlendLutMax;
+
+    if (blendingVolumeProperty != NULL)
+    {
+        u.enableShading = (u.blendMode == Horos3DBlendModeComposite && blendingVolumeProperty->GetShade()) ? 1u : 0u;
+        u.ambient = (float)blendingVolumeProperty->GetAmbient();
+        u.diffuse = (float)blendingVolumeProperty->GetDiffuse();
+        u.specular = (float)blendingVolumeProperty->GetSpecular();
+        u.specularPower = (float)blendingVolumeProperty->GetSpecularPower();
+        u.opacityUnitDistance = (float)blendingVolumeProperty->GetScalarOpacityUnitDistance();
+        if (u.opacityUnitDistance <= 0.0f)
+            u.opacityUnitDistance = 1.0f;
+    }
+    else
+    {
+        u.enableShading = 0u;
+        u.ambient = 1.0f;
+        u.opacityUnitDistance = 1.0f;
+    }
+
+    float bsx = fmaxf((float)bSpacing[0], 1e-4f);
+    float bsy = fmaxf((float)bSpacing[1], 1e-4f);
+    float bsz = fmaxf((float)bSpacing[2], 1e-4f);
+    float bMinSpacing = fminf(bsx, fminf(bsy, bsz));
+    u.stepSize = bestQuality ? (0.5f * bMinSpacing) : (_metalIsLowRes ? (1.25f * bMinSpacing) : (0.75f * bMinSpacing));
+
+    if (!(croppingBox != NULL && croppingBox->GetEnabled()))
+    {
+        u.numClipPlanes = 0u;
+        if (blendingVolumeMapper != NULL && blendingVolumeMapper->GetClippingPlanes() != NULL)
+        {
+            vtkPlaneCollection *pc = blendingVolumeMapper->GetClippingPlanes();
+            int nPlanes = pc->GetNumberOfItems();
+            if (nPlanes > 6) nPlanes = 6;
+            uint32_t outIdx = 0u;
+            pc->InitTraversal();
+            for (int i = 0; i < nPlanes; i++)
+            {
+                vtkPlane *p = pc->GetNextItem();
+                if (p != NULL)
+                {
+                    double o[3], n[3];
+                    p->GetOrigin(o);
+                    p->GetNormal(n);
+                    u.clipPlanes[outIdx++] = simd_make_float4((float)n[0], (float)n[1], (float)n[2],
+                                                              -(float)(n[0]*o[0] + n[1]*o[1] + n[2]*o[2]));
+                }
+            }
+            u.numClipPlanes = outIdx;
+        }
+    }
+
+    return u;
+}
+
 - (void) render
 {
     if ([self isMetal3DActive] && volume != NULL && aCamera != NULL)
@@ -2677,6 +2807,13 @@ public:
 
 - (void) renderBlendedVolume
 {
+    if ([self isMetal3DActive] && blendingVolume != NULL && aCamera != NULL)
+    {
+        [self _syncMetalVolumeAndTFIfNeeded];
+        if (_metal3DBlendingRenderer != nil && _metal3DBlendingRenderer.hasPrimaryVolume)
+            return;
+    }
+
     if( blendingVolumeMapper)
     {
         // Direct mapper renders can precede drawRect: (MPR, CPR and exports).
@@ -2919,6 +3056,8 @@ public:
     
     [_metal3DRenderer release];
     _metal3DRenderer = nil;
+    [_metal3DBlendingRenderer release];
+    _metal3DBlendingRenderer = nil;
 
     // 3D Connexion SpaceNavigator: Make sure the framework is installed
 #if USE3DCONNEXION
@@ -7580,77 +7719,96 @@ public:
     
     @try
     {
-        if (!blendingView && [self isMetal3DActive] && volume != NULL && aCamera != NULL)
+        BOOL canUseMetal = [self isMetal3DActive] && aCamera != NULL &&
+                           (blendingView ? (blendingVolume != NULL && blendingFirstObject != nil && [blendingPixList count] > 0)
+                                         : (volume != NULL));
+        if (canUseMetal)
         {
             [self _syncMetalVolumeAndTFIfNeeded];
 
-            NSRect boundsRect = [self bounds];
-            uint32_t targetW = (uint32_t)fmax(0.0, floor(boundsRect.size.width + 0.5));
-            uint32_t targetH = (uint32_t)fmax(0.0, floor(boundsRect.size.height + 0.5));
-            if ((targetW == 0 || targetH == 0) && aRenderer != NULL)
-            {
-                int *renSize = aRenderer->GetSize();
-                if (renSize != NULL)
-                {
-                    if (targetW == 0 && renSize[0] > 0) targetW = (uint32_t)renSize[0];
-                    if (targetH == 0 && renSize[1] > 0) targetH = (uint32_t)renSize[1];
-                }
-            }
+            HorosMetal3DRenderer *metalRenderer = blendingView ? _metal3DBlendingRenderer : _metal3DRenderer;
+            DCMPix *metalFirstObj = blendingView ? blendingFirstObject : firstObject;
 
-            if (targetW > 0 && targetH > 0)
+            if (metalRenderer != nil && metalRenderer.hasPrimaryVolume)
             {
-                if (firstObject.isRGB == NO && (renderingMode == 1 || renderingMode == 2 || renderingMode == 3))
+                NSRect boundsRect = [self bounds];
+                uint32_t targetW = (uint32_t)fmax(0.0, floor(boundsRect.size.width + 0.5));
+                uint32_t targetH = (uint32_t)fmax(0.0, floor(boundsRect.size.height + 0.5));
+                if ((targetW == 0 || targetH == 0) && aRenderer != NULL)
                 {
-                    Horos3DRaycastUniforms u = [self _buildMetalUniformsForWidth:targetW
-                                                                          height:targetH
-                                                                     bestQuality:YES
-                                                                  writeFullDepth:YES];
-                    NSMutableData *depthData = nil;
-                    if ([_metal3DRenderer renderOffscreenWithUniforms:u outRGBA8:NULL outFullDepthFloat:&depthData] &&
-                        depthData != nil &&
-                        depthData.length >= (NSUInteger)targetW * (NSUInteger)targetH * sizeof(float))
+                    int *renSize = aRenderer->GetSize();
+                    if (renSize != NULL)
                     {
-                        float *outBuf = (float *)malloc(((size_t)targetW + 1) * ((size_t)targetH + 1) * sizeof(float));
-                        if (outBuf != NULL)
-                        {
-                            memcpy(outBuf, depthData.bytes, (size_t)targetW * (size_t)targetH * sizeof(float));
-                            *w = (long)targetW;
-                            *h = (long)targetH;
-                            *rgb = NO;
-                            return outBuf;
-                        }
+                        if (targetW == 0 && renSize[0] > 0) targetW = (uint32_t)renSize[0];
+                        if (targetH == 0 && renSize[1] > 0) targetH = (uint32_t)renSize[1];
                     }
                 }
-                else
+
+                if (targetW > 0 && targetH > 0)
                 {
-                    Horos3DRaycastUniforms u = [self _buildMetalUniformsForWidth:targetW
-                                                                          height:targetH
-                                                                     bestQuality:YES
-                                                                  writeFullDepth:NO];
-                    NSMutableData *rgbaData = nil;
-                    if ([_metal3DRenderer renderOffscreenWithUniforms:u outRGBA8:&rgbaData outFullDepthFloat:NULL] &&
-                        rgbaData != nil &&
-                        rgbaData.length >= (NSUInteger)targetW * (NSUInteger)targetH * 4)
+                    if (metalFirstObj.isRGB == NO && (renderingMode == 1 || renderingMode == 2 || renderingMode == 3))
                     {
-                        unsigned char *argbBuf = (unsigned char *)malloc(((size_t)targetW + 1) * ((size_t)targetH + 1) * 4 * sizeof(unsigned char));
-                        if (argbBuf != NULL)
+                        Horos3DRaycastUniforms u = blendingView
+                            ? [self _buildMetalBlendingUniformsForWidth:targetW
+                                                                 height:targetH
+                                                            bestQuality:YES
+                                                         writeFullDepth:YES]
+                            : [self _buildMetalUniformsForWidth:targetW
+                                                         height:targetH
+                                                    bestQuality:YES
+                                                 writeFullDepth:YES];
+                        NSMutableData *depthData = nil;
+                        if ([metalRenderer renderOffscreenWithUniforms:u outRGBA8:NULL outFullDepthFloat:&depthData] &&
+                            depthData != nil &&
+                            depthData.length >= (NSUInteger)targetW * (NSUInteger)targetH * sizeof(float))
                         {
-                            const uint8_t *src = (const uint8_t *)rgbaData.bytes;
-                            unsigned char *dst = argbBuf;
-                            const size_t pixelCount = (size_t)targetW * (size_t)targetH;
-                            for (size_t i = 0; i < pixelCount; i++)
+                            float *outBuf = (float *)malloc(((size_t)targetW + 1) * ((size_t)targetH + 1) * sizeof(float));
+                            if (outBuf != NULL)
                             {
-                                dst[0] = 255;
-                                dst[1] = src[0];
-                                dst[2] = src[1];
-                                dst[3] = src[2];
-                                src += 4;
-                                dst += 4;
+                                memcpy(outBuf, depthData.bytes, (size_t)targetW * (size_t)targetH * sizeof(float));
+                                *w = (long)targetW;
+                                *h = (long)targetH;
+                                *rgb = NO;
+                                return outBuf;
                             }
-                            *w = (long)targetW;
-                            *h = (long)targetH;
-                            *rgb = YES;
-                            return (float *)argbBuf;
+                        }
+                    }
+                    else
+                    {
+                        Horos3DRaycastUniforms u = blendingView
+                            ? [self _buildMetalBlendingUniformsForWidth:targetW
+                                                                 height:targetH
+                                                            bestQuality:YES
+                                                         writeFullDepth:NO]
+                            : [self _buildMetalUniformsForWidth:targetW
+                                                         height:targetH
+                                                    bestQuality:YES
+                                                 writeFullDepth:NO];
+                        NSMutableData *rgbaData = nil;
+                        if ([metalRenderer renderOffscreenWithUniforms:u outRGBA8:&rgbaData outFullDepthFloat:NULL] &&
+                            rgbaData != nil &&
+                            rgbaData.length >= (NSUInteger)targetW * (NSUInteger)targetH * 4)
+                        {
+                            unsigned char *argbBuf = (unsigned char *)malloc(((size_t)targetW + 1) * ((size_t)targetH + 1) * 4 * sizeof(unsigned char));
+                            if (argbBuf != NULL)
+                            {
+                                const uint8_t *src = (const uint8_t *)rgbaData.bytes;
+                                unsigned char *dst = argbBuf;
+                                const size_t pixelCount = (size_t)targetW * (size_t)targetH;
+                                for (size_t i = 0; i < pixelCount; i++)
+                                {
+                                    dst[0] = 255;
+                                    dst[1] = src[0];
+                                    dst[2] = src[1];
+                                    dst[3] = src[2];
+                                    src += 4;
+                                    dst += 4;
+                                }
+                                *w = (long)targetW;
+                                *h = (long)targetH;
+                                *rgb = YES;
+                                return (float *)argbBuf;
+                            }
                         }
                     }
                 }
