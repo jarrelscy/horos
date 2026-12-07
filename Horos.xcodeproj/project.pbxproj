@@ -13382,6 +13382,7 @@
 					$CONFIGURATION_TEMP_DIR/OpenJPEG.build/Install/include/OpenJPEG,
 					$CONFIGURATION_TEMP_DIR/CharLS.build/Install/include,
 				);
+				CLANG_CXX_LANGUAGE_STANDARD = "c++14";
 				INFOPLIST_FILE = "DCM Framework/Info.plist";
 				INSTALL_PATH = "@executable_path/../Frameworks";
 				LIBRARY_SEARCH_PATHS = (
@@ -13665,6 +13666,7 @@
 					$CONFIGURATION_TEMP_DIR/OpenJPEG.build/Install/include/OpenJPEG,
 					$CONFIGURATION_TEMP_DIR/CharLS.build/Install/include,
 				);
+				CLANG_CXX_LANGUAGE_STANDARD = "c++14";
 				INFOPLIST_FILE = "DCM Framework/Info.plist";
 				INSTALL_PATH = "@executable_path/../Frameworks";
 				LIBRARY_SEARCH_PATHS = (

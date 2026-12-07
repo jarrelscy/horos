@@ -32,31 +32,38 @@ rm -Rf "$cmake_dir.tmp" "$install_dir.tmp"
 mkdir -p "$cmake_dir"
 
 export CC=clang
-export CXX=clang
+export CXX=clang++
 
 args=("$PROJECT_DIR/$TARGET_NAME")
 cxxfs=($OTHER_CPLUSPLUSFLAGS)
 ldfs=($OTHER_LDFLAGS)
 
 args+=(-DBUILD_SHARED_LIBS=OFF)
-args+=(-DBUILD_TESTING=OFF)
+args+=(-DCHARLS_BUILD_TESTS=OFF)
+args+=(-DCHARLS_BUILD_SAMPLES=OFF)
+args+=(-DCHARLS_BUILD_FUZZ_TEST=OFF)
+args+=(-DCHARLS_INSTALL=ON)
 
 args+=(-DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET")
 args+=(-DCMAKE_OSX_ARCHITECTURES="$ARCHS")
 args+=(-DCMAKE_INSTALL_PREFIX="$install_dir")
+args+=(-DCMAKE_CXX_STANDARD=14)
+args+=(-DCMAKE_CXX_STANDARD_REQUIRED=ON)
 
-args+=(-DCMAKE_POLICY_VERSION_MINIMUM=3.5)
-args+=(-DCMAKE_IGNORE_PATH="/opt/local/include;/opt/local/lib")
+args+=(-DCMAKE_IGNORE_PATH="/opt/local/include;/opt/local/lib;/opt/homebrew/include;/opt/homebrew/lib")
 
 if [ ! -z "$CLANG_CXX_LIBRARY" ] && [ "$CLANG_CXX_LIBRARY" != 'compiler-default' ]; then
-#  args+=(-DCMAKE_XCODE_ATTRIBUTE_CLANG_CXX_LIBRARY="$CLANG_CXX_LIBRARY")
     cxxfs+=(-stdlib="$CLANG_CXX_LIBRARY")
     ldfs+=(-lc++)
 fi
 
+# CharLS 2.4.x requires C++14; upgrade legacy c++0x/c++11 flags
 if [ ! -z "$CLANG_CXX_LANGUAGE_STANDARD" ]; then
-#    args+=(-DCMAKE_XCODE_ATTRIBUTE_CLANG_CXX_LANGUAGE_STANDARD="$CLANG_CXX_LANGUAGE_STANDARD")
-    cxxfs+=(-std="$CLANG_CXX_LANGUAGE_STANDARD")
+    cxxstd="$CLANG_CXX_LANGUAGE_STANDARD"
+    if [ "$cxxstd" = "c++0x" ] || [ "$cxxstd" = "c++11" ]; then
+        cxxstd="c++14"
+    fi
+    cxxfs+=(-std="$cxxstd")
 fi
 
 if [ ${#cxxfs[@]} -ne 0 ]; then

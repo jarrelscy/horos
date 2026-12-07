@@ -40,7 +40,7 @@
 #import "DCMPixelDataAttribute.h"
 #import "DCM.h"
 
-#include <CharLS/charls.h>
+#include <charls/charls.h>
 
 #import "jpeglib12.h"
 #import <stdio.h>
@@ -1434,28 +1434,30 @@ void info_callback(const char *msg, void *a) {
     if( [jpegLsData length] > 512*1024)
         processors = [[NSProcessInfo processInfo] processorCount] /2;
     
-    JlsParameters jlsParameters = {};
-    charls::ApiResult readHeaderResult = JpegLsReadHeader([jpegLsData bytes], [jpegLsData length], &jlsParameters, NULL);
-    
-    if (readHeaderResult == charls::ApiResult::OK)
+    void *uncompressedData = NULL;
+    try
     {
-        size_t uncompressedLength = jlsParameters.height * jlsParameters.stride;
-        void *uncompressedData = (void*) malloc(uncompressedLength);
-        
-        if (uncompressedData)
+        charls::jpegls_decoder decoder;
+        decoder.source([jpegLsData bytes], [jpegLsData length]);
+        decoder.read_header();
+
+        const size_t uncompressedLength = decoder.destination_size();
+        if (uncompressedLength > 0)
         {
-            charls::ApiResult decodeResult = JpegLsDecode(uncompressedData, uncompressedLength, [jpegLsData bytes], [jpegLsData length], NULL, NULL);
-            if (decodeResult != charls::ApiResult::OK)
+            uncompressedData = malloc(uncompressedLength);
+            if (uncompressedData)
             {
-                free(uncompressedData);
-            }
-            else
-            {
+                decoder.decode(uncompressedData, uncompressedLength);
                 pixelData = [NSMutableData dataWithBytesNoCopy:uncompressedData
                                                         length:uncompressedLength
                                                   freeWhenDone:YES];
+                uncompressedData = NULL;
             }
         }
+    }
+    catch (const charls::jpegls_error &)
+    {
+        if (uncompressedData) free(uncompressedData);
     }
     
     return pixelData;
