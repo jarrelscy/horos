@@ -123,6 +123,7 @@ typedef enum {DCMViewTextAlignLeft, DCMViewTextAlignCenter, DCMViewTextAlignRigh
 @class DICOMExport;
 @class DicomImage, DicomSeries, DicomStudy;
 @class DCMObject;
+@class HorosMetal2DRenderer;
 
 @interface DCMExportPlugin: NSObject
 - (void) finalize:(DCMObject*) dcmDst withSourceObject:(DCMObject*) dcmObject;
@@ -346,6 +347,7 @@ typedef enum {DCMViewTextAlignLeft, DCMViewTextAlignCenter, DCMViewTextAlignRigh
     int annotationType;
     
     NSArray *cleanedOutDcmPixArray;
+    HorosMetal2DRenderer *_metalRenderer;
 }
 
 @property NSRect drawingFrameRect;
@@ -386,6 +388,8 @@ typedef enum {DCMViewTextAlignLeft, DCMViewTextAlignCenter, DCMViewTextAlignRigh
 @property (nonatomic) NSTimeInterval timeIntervalForDrag;
 @property(readonly) BOOL isKeyView, mouseDragging;
 @property int annotationType;
+@property (nonatomic, readonly) HorosMetal2DRenderer *metalRenderer;
+- (BOOL)isMetal2DActive;
 
 + (void) setDontListenToSyncMessage: (BOOL) v;
 + (BOOL) noPropagateSettingsInSeriesForModality: (NSString*) m;

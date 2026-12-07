@@ -77,6 +77,9 @@
 #import "DicomDatabase.h"
 #import "NSFileManager+N2.h"
 #import <QuartzCore/QuartzCore.h>
+#import "OSIVolumeWindow.h"
+#import "Metal/HorosMetalContext.h"
+#import "Metal/HorosMetal2DRenderer.h"
 
 // kvImageHighQualityResampling
 #define QUALITY kvImageNoFlags
@@ -541,6 +544,20 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
 @synthesize volumicSeries;
 @synthesize isKeyView, mouseDragging;
 @synthesize annotationType;
+
+- (HorosMetal2DRenderer *)metalRenderer
+{
+    return _metalRenderer;
+}
+
+- (BOOL)isMetal2DActive
+{
+    if (![HorosMetalContext useMetal2DRenderer])
+        return NO;
+    if (!_metalRenderer)
+        _metalRenderer = [[HorosMetal2DRenderer alloc] initWithView:self];
+    return (_metalRenderer != nil);
+}
 
 - (BOOL) eventToPlugins: (NSEvent*) event
 {
@@ -2413,6 +2430,9 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
         
         [cleanedOutDcmPixArray release];
         cleanedOutDcmPixArray = nil;
+
+        [_metalRenderer release];
+        _metalRenderer = nil;
     }
     @catch (NSException * e)
     {
@@ -6528,6 +6548,10 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
     blendingView = nil;
     pTextureName = nil;
     blendingTextureName = nil;
+    _metalRenderer = nil;
+    if ([HorosMetalContext useMetal2DRenderer]) {
+        _metalRenderer = [[HorosMetal2DRenderer alloc] initWithView:self];
+    }
     
     NSNotificationCenter *nc;
     nc = [NSNotificationCenter defaultCenter];
@@ -8929,6 +8953,590 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
      glEnd();*/
 }
 
+- (void)_drawMetalContentWithBackingRect:(NSRect)backingRect
+                             annotations:(long)annotations
+                                clutBars:(long)clutBars
+                              is2DViewer:(BOOL)is2DViewer
+                               frontMost:(BOOL)frontMost
+                               forExport:(BOOL)forExport
+{
+    float W = (float)backingRect.size.width;
+    float H = (float)backingRect.size.height;
+    if (W < 1.0f || H < 1.0f)
+        return;
+
+    CGFloat sf = (self.window && self.window.backingScaleFactor > 0.0) ? self.window.backingScaleFactor : 1.0;
+    NSSize vpBacking = backingRect.size;
+    NSSize vpLogical = NSMakeSize(W / sf, H / sf);
+
+    // Helper lambdas (C blocks) for coordinate conversion
+    simd_float2 (^pxToNDC)(float, float) = ^simd_float2(float bx, float by) {
+        return simd_make_float2((bx / W) * 2.0f - 1.0f, 1.0f - (by / H) * 2.0f);
+    };
+
+    NSFont *annotFont = fontGL ? fontGL : [NSFont systemFontOfSize:12.0];
+    NSColor *annotColor = fontColor ? fontColor : [NSColor whiteColor];
+
+    if (dcmPixList && curImage > -1 && self.curDCM)
+    {
+        float pRatio = (self.curDCM.pixelRatio != 0.0f) ? self.curDCM.pixelRatio : 1.0f;
+        simd_float4x4 imgToNDC = [HorosMetal2DRenderer imageToNDCMatrixWithViewportWidth:W
+                                                                                  height:H
+                                                                                   scale:scaleValue
+                                                                                  origin:origin
+                                                                             rotationDeg:rotation
+                                                                                xFlipped:xFlipped
+                                                                                yFlipped:yFlipped
+                                                                              pixelRatio:pRatio
+                                                                              imageWidth:(float)self.curDCM.pwidth
+                                                                             imageHeight:(float)self.curDCM.pheight];
+
+        simd_float2 (^imgPxToNDC)(float, float) = ^simd_float2(float px, float py) {
+            simd_float4 p = simd_mul(imgToNDC, simd_make_float4(px, py, 0.0f, 1.0f));
+            return simd_make_float2(p.x, p.y);
+        };
+
+        BOOL isRGBSlice = (self.curDCM.isRGB || [self.curDCM thickSlabVRActivated] || self.curDCM.isLUT12Bit);
+        float wl = curWL;
+        float ww = curWW;
+        if (noScale)
+        {
+            wl = 127.0f;
+            ww = 256.0f;
+        }
+
+        Horos2DSliceUniforms u;
+        memset(&u, 0, sizeof(u));
+        u.mvp = imgToNDC;
+        u.wl = wl;
+        u.ww = ww;
+        u.imageWidth = (float)self.curDCM.pwidth;
+        u.imageHeight = (float)self.curDCM.pheight;
+        u.pixelMode = isRGBSlice ? Horos2DPixelModeARGB8888 : Horos2DPixelModeGrayscaleFloat;
+        u.useCLUT = colorTransfer ? 1u : 0u;
+        u.useAlphaTable = 0u;
+        u.useTransferFunc = 0u;
+        u.invertOutput = 0u;
+        u.isBlendingPass = 0u;
+        u.redFactor = redFactor;
+        u.greenFactor = greenFactor;
+        u.blueFactor = blueFactor;
+        u.opacity = 1.0f;
+
+        BOOL nearest = [[NSUserDefaults standardUserDefaults] boolForKey:@"NOINTERPOLATION"];
+        [_metalRenderer drawSliceWithUniforms:u isBlending:NO nearestFilter:nearest];
+
+        // Blending / fusion slice
+        BOOL noBlending = (is2DViewer && !isKeyView);
+        if (blendingView != nil && blendingView.curDCM != nil && !syncOnLocationImpossible && !noBlending && [_metalRenderer hasBlendingSlice])
+        {
+            DCMPix *bPix = blendingView.curDCM;
+            BOOL bIsRGB = (bPix.isRGB || [bPix thickSlabVRActivated] || bPix.isLUT12Bit);
+            float bwl = 0.0f, bww = 0.0f;
+            [blendingView getWLWW:&bwl :&bww];
+            float bpRatio = (bPix.pixelRatio != 0.0f) ? bPix.pixelRatio : 1.0f;
+            simd_float4x4 blendMVP = [HorosMetal2DRenderer imageToNDCMatrixWithViewportWidth:W
+                                                                                      height:H
+                                                                                       scale:blendingView.scaleValue
+                                                                                      origin:blendingView.origin
+                                                                                 rotationDeg:blendingView.rotation
+                                                                                    xFlipped:blendingView.xFlipped
+                                                                                    yFlipped:blendingView.yFlipped
+                                                                                  pixelRatio:bpRatio
+                                                                                  imageWidth:(float)bPix.pwidth
+                                                                                 imageHeight:(float)bPix.pheight];
+            Horos2DSliceUniforms bu;
+            memset(&bu, 0, sizeof(bu));
+            bu.mvp = blendMVP;
+            bu.wl = bwl;
+            bu.ww = bww;
+            bu.imageWidth = (float)bPix.pwidth;
+            bu.imageHeight = (float)bPix.pheight;
+            bu.pixelMode = bIsRGB ? Horos2DPixelModeARGB8888 : Horos2DPixelModeGrayscaleFloat;
+            bu.useCLUT = 1u;
+            bu.useAlphaTable = 1u;
+            bu.useTransferFunc = 0u;
+            bu.invertOutput = 0u;
+            bu.isBlendingPass = 1u;
+            bu.redFactor = 1.0f;
+            bu.greenFactor = 1.0f;
+            bu.blueFactor = 1.0f;
+            bu.opacity = 1.0f;
+            [_metalRenderer drawSliceWithUniforms:bu isBlending:YES nearestFilter:nearest];
+        }
+
+        // Window highlight flash
+        if (is2DViewer && [[self windowController] highLighted] > 0)
+        {
+            float hl = [[self windowController] highLighted];
+            simd_float4 hlCol = gInvertColors ? simd_make_float4(0.0f, 0.0f, 0.0f, hl) : simd_make_float4(249.0f/255.0f, 240.0f/255.0f, 140.0f/255.0f, hl);
+            [_metalRenderer addFilledRectNDC:simd_make_float2(-1.0f, -1.0f) maxNDC:simd_make_float2(1.0f, 1.0f) color:hlCol];
+        }
+
+        // CLUT bars
+        if (is2DViewer && annotations != annotNone)
+        {
+            if (clutBars == barOrigin || clutBars == barBoth)
+            {
+                float x1 = W - 62.0f * (float)sf;
+                float x2 = W - 32.0f * (float)sf;
+                float cy = H * 0.5f;
+                for (int i = 0; i < 256; ++i)
+                {
+                    float yBot = cy + (128.0f - (float)i) * (float)sf;
+                    float yTop = cy + (128.0f - (float)(i + 1)) * (float)sf;
+                    simd_float2 pMin = pxToNDC(x1, yBot);
+                    simd_float2 pMax = pxToNDC(x2, yTop);
+                    simd_float4 c = simd_make_float4(redTable[i] / 255.0f, greenTable[i] / 255.0f, blueTable[i] / 255.0f, 1.0f);
+                    [_metalRenderer addFilledRectNDC:pMin maxNDC:pMax color:c];
+                }
+                simd_float2 borderPts[4] = {
+                    pxToNDC(x1, cy - 128.0f * (float)sf),
+                    pxToNDC(x2, cy - 128.0f * (float)sf),
+                    pxToNDC(x2, cy + 128.0f * (float)sf),
+                    pxToNDC(x1, cy + 128.0f * (float)sf)
+                };
+                [_metalRenderer addPolylineNDC:borderPts count:4 closed:YES color:simd_make_float4(0.5f, 0.5f, 0.5f, 1.0f) lineWidthPx:(float)sf viewportSize:vpBacking];
+
+                NSString *fmt = (curWW < 50.0f) ? @"%0.4f" : @"%0.0f";
+                CGFloat lx = (x1 / sf) - 4.0;
+                CGFloat lcy = vpLogical.height * 0.5;
+                [_metalRenderer drawString:[NSString stringWithFormat:fmt, curWL - curWW * 0.5f] font:annotFont color:annotColor atTopLeftPx:NSMakePoint(lx, lcy + 120.0) align:2 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                [_metalRenderer drawString:[NSString stringWithFormat:fmt, curWL] font:annotFont color:annotColor atTopLeftPx:NSMakePoint(lx, lcy - 6.0) align:2 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                [_metalRenderer drawString:[NSString stringWithFormat:fmt, curWL + curWW * 0.5f] font:annotFont color:annotColor atTopLeftPx:NSMakePoint(lx, lcy - 132.0) align:2 viewportSize:vpLogical backingScale:sf withShadow:YES];
+            }
+
+            if (blendingView && (clutBars == barFused || clutBars == barBoth))
+            {
+                unsigned char *bred = nil, *bgreen = nil, *bblue = nil;
+                if ([[[NSUserDefaults standardUserDefaults] stringForKey:@"PET Clut Mode"] isEqualToString:@"B/W Inverse"])
+                {
+                    if (PETredTable == nil) [DCMView computePETBlendingCLUT];
+                    bred = PETredTable; bgreen = PETgreenTable; bblue = PETblueTable;
+                }
+                else
+                {
+                    [blendingView getCLUT:&bred :&bgreen :&bblue];
+                }
+                float x1 = 25.0f * (float)sf;
+                float x2 = 55.0f * (float)sf;
+                float cy = H * 0.5f;
+                if (bred && bgreen && bblue)
+                {
+                    for (int i = 0; i < 256; ++i)
+                    {
+                        float yBot = cy + (128.0f - (float)i) * (float)sf;
+                        float yTop = cy + (128.0f - (float)(i + 1)) * (float)sf;
+                        simd_float4 c = simd_make_float4(bred[i] / 255.0f, bgreen[i] / 255.0f, bblue[i] / 255.0f, 1.0f);
+                        [_metalRenderer addFilledRectNDC:pxToNDC(x1, yBot) maxNDC:pxToNDC(x2, yTop) color:c];
+                    }
+                }
+                simd_float2 borderPts[4] = {
+                    pxToNDC(x1, cy - 128.0f * (float)sf),
+                    pxToNDC(x2, cy - 128.0f * (float)sf),
+                    pxToNDC(x2, cy + 128.0f * (float)sf),
+                    pxToNDC(x1, cy + 128.0f * (float)sf)
+                };
+                [_metalRenderer addPolylineNDC:borderPts count:4 closed:YES color:simd_make_float4(0.5f, 0.5f, 0.5f, 1.0f) lineWidthPx:(float)sf viewportSize:vpBacking];
+
+                float bwl = 0.0f, bww = 0.0f;
+                [blendingView getWLWW:&bwl :&bww];
+                NSString *fmt = (curWW < 50.0f) ? @"%0.4f" : @"%0.0f";
+                CGFloat lx = (x2 / sf) + 4.0;
+                CGFloat lcy = vpLogical.height * 0.5;
+                [_metalRenderer drawString:[NSString stringWithFormat:fmt, bwl - bww * 0.5f] font:annotFont color:annotColor atTopLeftPx:NSMakePoint(lx, lcy + 120.0) align:0 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                [_metalRenderer drawString:[NSString stringWithFormat:fmt, bwl] font:annotFont color:annotColor atTopLeftPx:NSMakePoint(lx, lcy - 6.0) align:0 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                [_metalRenderer drawString:[NSString stringWithFormat:fmt, bwl + bww * 0.5f] font:annotFont color:annotColor atTopLeftPx:NSMakePoint(lx, lcy - 132.0) align:0 viewportSize:vpLogical backingScale:sf withShadow:YES];
+            }
+        }
+
+        if (annotations != annotNone)
+        {
+            // Key-view / tiling borders
+            simd_float2 framePts[4] = {
+                simd_make_float2(-0.998f,  0.998f),
+                simd_make_float2( 0.998f,  0.998f),
+                simd_make_float2( 0.998f, -0.998f),
+                simd_make_float2(-0.998f, -0.998f)
+            };
+            if ([ViewerController numberOf2DViewer] > 1 && is2DViewer && stringID == nil)
+            {
+                if (isKeyView && (frontMost || [ViewerController frontMostDisplayed2DViewerForScreen:self.window.screen] == self.windowController))
+                {
+                    if (![[self windowController] FullScreenON])
+                        [_metalRenderer addPolylineNDC:framePts count:4 closed:YES color:simd_make_float4(1.0f, 0.0f, 0.0f, 0.8f) lineWidthPx:8.0f * (float)sf viewportSize:vpBacking];
+                }
+            }
+            if (_imageRows > 1 || _imageColumns > 1)
+            {
+                [_metalRenderer addPolylineNDC:framePts count:4 closed:YES color:simd_make_float4(0.5f, 0.5f, 0.5f, 0.8f) lineWidthPx:2.0f * (float)sf viewportSize:vpBacking];
+                if (isKeyView && (frontMost || [ViewerController frontMostDisplayed2DViewerForScreen:self.window.screen] == self.windowController))
+                    [_metalRenderer addPolylineNDC:framePts count:4 closed:YES color:simd_make_float4(1.0f, 0.0f, 0.0f, 1.0f) lineWidthPx:2.0f * (float)sf viewportSize:vpBacking];
+            }
+            if ([self isKeyImage] && stringID == nil)
+            {
+                [_metalRenderer addPolylineNDC:framePts count:4 closed:YES color:simd_make_float4(1.0f, 1.0f, 0.0f, 1.0f) lineWidthPx:8.0f * (float)sf viewportSize:vpBacking];
+            }
+
+            // ROIs
+            BOOL drawROI = NO;
+            if (is2DViewer)
+                drawROI = [[[self windowController] roiLock] tryLock];
+            else
+                drawROI = YES;
+
+            if (drawROI)
+            {
+                BOOL resetData = (_imageColumns > 1 || _imageRows > 1);
+                NSSortDescriptor *roiSorting = [[[NSSortDescriptor alloc] initWithKey:@"uniqueID" ascending:NO] autorelease];
+                rectArray = [[NSMutableArray alloc] initWithCapacity:[curRoiList count]];
+
+                for (long i = (long)[curRoiList count] - 1; i >= 0; i--)
+                {
+                    ROI *r = [[curRoiList objectAtIndex:i] retain];
+                    if (resetData) [r recompute];
+                    [r setCurView:self];
+                    [r drawROI:scaleValue :self.curDCM.pwidth / 2.0f :self.curDCM.pheight / 2.0f :self.curDCM.pixelSpacingX :self.curDCM.pixelSpacingY];
+                    [r release];
+                }
+
+                if (!suppress_labels)
+                {
+                    NSArray *sortedROIs = [curRoiList sortedArrayUsingDescriptors:[NSArray arrayWithObject:roiSorting]];
+                    BOOL drawingRoiMode = NO;
+                    for (ROI *r in sortedROIs)
+                    {
+                        if (r.ROImode == ROI_drawing)
+                            drawingRoiMode = YES;
+                    }
+                    if (!drawingRoiMode)
+                    {
+                        for (long i = (long)[sortedROIs count] - 1; i >= 0; i--)
+                        {
+                            ROI *r = [[sortedROIs objectAtIndex:i] retain];
+                            @try {
+                                [r drawTextualData];
+                            } @catch (NSException *e) {
+                                NSLog(@"drawTextualData ROI Exception : %@", e);
+                            }
+                            [r release];
+                        }
+                    }
+                }
+
+                [rectArray release];
+                rectArray = nil;
+            }
+            if (drawROI && is2DViewer)
+                [[[self windowController] roiLock] unlock];
+
+            // 2D point marker (blue cross)
+            if (is2DViewer && (display2DPoint.x != 0.0 || display2DPoint.y != 0.0))
+            {
+                if (display2DPointIndex == curImage)
+                {
+                    simd_float4 blueCol = simd_make_float4(0.0f, 0.5f, 1.0f, 1.0f);
+                    float cx = (float)display2DPoint.x;
+                    float cy = (float)display2DPoint.y;
+                    float lw = 2.0f * (float)sf;
+                    [_metalRenderer addLineFromNDC:imgPxToNDC(cx - 40.0f, cy) toNDC:imgPxToNDC(cx - 5.0f, cy) color:blueCol lineWidthPx:lw viewportSize:vpBacking];
+                    [_metalRenderer addLineFromNDC:imgPxToNDC(cx + 5.0f, cy) toNDC:imgPxToNDC(cx + 40.0f, cy) color:blueCol lineWidthPx:lw viewportSize:vpBacking];
+                    [_metalRenderer addLineFromNDC:imgPxToNDC(cx, cy - 40.0f) toNDC:imgPxToNDC(cx, cy - 5.0f) color:blueCol lineWidthPx:lw viewportSize:vpBacking];
+                    [_metalRenderer addLineFromNDC:imgPxToNDC(cx, cy + 5.0f) toNDC:imgPxToNDC(cx, cy + 40.0f) color:blueCol lineWidthPx:lw viewportSize:vpBacking];
+                }
+                else
+                {
+                    display2DPoint = NSZeroPoint;
+                }
+            }
+
+            // Cross-reference lines
+            if (is2DViewer && !isKeyView && sliceFromTo[0][0] != HUGE_VALF)
+            {
+                simd_float4 greenCol = simd_make_float4(0.0f, 1.0f, 0.0f, 0.85f);
+                simd_float4 yellowCol = simd_make_float4(1.0f, 1.0f, 0.0f, 0.7f);
+                float lw = 1.5f * (float)sf;
+                [_metalRenderer addLineFromNDC:imgPxToNDC(sliceFromTo[0][0], sliceFromTo[0][1])
+                                         toNDC:imgPxToNDC(sliceFromTo[1][0], sliceFromTo[1][1])
+                                         color:greenCol lineWidthPx:lw viewportSize:vpBacking];
+                if (sliceFromToS[0][0] != HUGE_VALF)
+                {
+                    [_metalRenderer addLineFromNDC:imgPxToNDC(sliceFromToS[0][0], sliceFromToS[0][1])
+                                             toNDC:imgPxToNDC(sliceFromToS[1][0], sliceFromToS[1][1])
+                                             color:yellowCol lineWidthPx:(float)sf viewportSize:vpBacking];
+                    [_metalRenderer addLineFromNDC:imgPxToNDC(sliceFromToE[0][0], sliceFromToE[0][1])
+                                             toNDC:imgPxToNDC(sliceFromToE[1][0], sliceFromToE[1][1])
+                                             color:yellowCol lineWidthPx:(float)sf viewportSize:vpBacking];
+                }
+                if (sliceFromTo2[0][0] != HUGE_VALF)
+                {
+                    [_metalRenderer addLineFromNDC:imgPxToNDC(sliceFromTo2[0][0], sliceFromTo2[0][1])
+                                             toNDC:imgPxToNDC(sliceFromTo2[1][0], sliceFromTo2[1][1])
+                                             color:greenCol lineWidthPx:lw viewportSize:vpBacking];
+                }
+            }
+
+            // Ruler / scale bar (green horizontal bottom + vertical left)
+            if (annotations >= annotBase && self.curDCM.pixelSpacingX > 0.0 && self.curDCM.pixelSpacingY > 0.0)
+            {
+                simd_float4 rulerCol = simd_make_float4(0.0f, 1.0f, 0.0f, 0.85f);
+                float lw = 1.5f * (float)sf;
+                float cx = W * 0.5f;
+                float cy = H * 0.5f;
+                float xOff = 12.0f * (float)sf;
+                float yOff = 12.0f * (float)sf;
+                BOOL microMode = (self.curDCM.pixelSpacingX < 0.005);
+                float halfSpanMm = microMode ? 0.02f : 50.0f;
+                float tickStepMm = microMode ? 0.001f : 10.0f;
+                int halfTicks = microMode ? 20 : 5;
+
+                float halfLenX = scaleValue * (halfSpanMm / (float)self.curDCM.pixelSpacingX);
+                float halfLenY = scaleValue * (halfSpanMm / (float)self.curDCM.pixelSpacingY) * pRatio;
+                if (halfLenX > 5.0f && halfLenX < W * 0.45f)
+                {
+                    float by = H - yOff;
+                    [_metalRenderer addLineFromNDC:pxToNDC(cx - halfLenX, by) toNDC:pxToNDC(cx + halfLenX, by) color:rulerCol lineWidthPx:lw viewportSize:vpBacking];
+                    for (int t = -halfTicks; t <= halfTicks; ++t)
+                    {
+                        float tx = cx + (float)t * scaleValue * (tickStepMm / (float)self.curDCM.pixelSpacingX);
+                        float tickH = ((t % 5) == 0 ? 8.0f : 4.0f) * (float)sf;
+                        [_metalRenderer addLineFromNDC:pxToNDC(tx, by) toNDC:pxToNDC(tx, by - tickH) color:rulerCol lineWidthPx:lw viewportSize:vpBacking];
+                    }
+                }
+                if (halfLenY > 5.0f && halfLenY < H * 0.45f)
+                {
+                    float bx = xOff;
+                    [_metalRenderer addLineFromNDC:pxToNDC(bx, cy - halfLenY) toNDC:pxToNDC(bx, cy + halfLenY) color:rulerCol lineWidthPx:lw viewportSize:vpBacking];
+                    for (int t = -halfTicks; t <= halfTicks; ++t)
+                    {
+                        float ty = cy + (float)t * scaleValue * (tickStepMm / (float)self.curDCM.pixelSpacingY) * pRatio;
+                        float tickW = ((t % 5) == 0 ? 8.0f : 4.0f) * (float)sf;
+                        [_metalRenderer addLineFromNDC:pxToNDC(bx, ty) toNDC:pxToNDC(bx + tickW, ty) color:rulerCol lineWidthPx:lw viewportSize:vpBacking];
+                    }
+                }
+            }
+
+            // Corner textual annotations & orientation markers
+            if (annotations > annotGraphics)
+            {
+                // Orientation markers (A/P/L/R/H/F)
+                char orientStr[16];
+                float vectors[9];
+                [self orientationCorrectedToView:vectors];
+
+                [self getOrientationText:orientStr :vectors :YES];
+                if (orientStr[0])
+                    [_metalRenderer drawString:[NSString stringWithUTF8String:orientStr] font:annotFont color:annotColor atTopLeftPx:NSMakePoint(6.0, vpLogical.height * 0.5 - 6.0) align:0 viewportSize:vpLogical backingScale:sf withShadow:YES];
+
+                [self getOrientationText:orientStr :vectors :NO];
+                if (orientStr[0])
+                    [_metalRenderer drawString:[NSString stringWithUTF8String:orientStr] font:annotFont color:annotColor atTopLeftPx:NSMakePoint(vpLogical.width - 6.0, vpLogical.height * 0.5 - 6.0) align:2 viewportSize:vpLogical backingScale:sf withShadow:YES];
+
+                CGFloat topMidY = 4.0;
+                [self getOrientationText:orientStr :vectors + 3 :YES];
+                if (orientStr[0])
+                {
+                    [_metalRenderer drawString:[NSString stringWithUTF8String:orientStr] font:annotFont color:annotColor atTopLeftPx:NSMakePoint(vpLogical.width * 0.5, topMidY) align:1 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                    topMidY += 15.0;
+                }
+                if (self.curDCM.laterality.length > 0)
+                {
+                    [_metalRenderer drawString:self.curDCM.laterality font:annotFont color:annotColor atTopLeftPx:NSMakePoint(vpLogical.width * 0.5, topMidY) align:1 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                    topMidY += 15.0;
+                }
+                if (is2DViewer && (xFlipped || yFlipped))
+                {
+                    NSString *flipStr = (xFlipped && yFlipped) ? NSLocalizedString(@"Horizontally & Vertically Flipped", nil) : (xFlipped ? NSLocalizedString(@"Horizontally Flipped", nil) : NSLocalizedString(@"Vertically Flipped", nil));
+                    [_metalRenderer drawString:flipStr font:annotFont color:annotColor atTopLeftPx:NSMakePoint(vpLogical.width * 0.5, topMidY) align:1 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                    topMidY += 15.0;
+                }
+                if (is2DViewer && self.curDCM.VOILUTApplied)
+                {
+                    [_metalRenderer drawString:@"VOI LUT Applied" font:annotFont color:annotColor atTopLeftPx:NSMakePoint(vpLogical.width * 0.5, topMidY) align:1 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                }
+                [self getOrientationText:orientStr :vectors + 3 :NO];
+                if (orientStr[0])
+                    [_metalRenderer drawString:[NSString stringWithUTF8String:orientStr] font:annotFont color:annotColor atTopLeftPx:NSMakePoint(vpLogical.width * 0.5, vpLogical.height - 18.0) align:1 viewportSize:vpLogical backingScale:sf withShadow:YES];
+
+                // Corner metadata (Top-Left, Top-Right, Bottom-Left, Bottom-Right)
+                CGFloat lineH = MAX(14.0, (annotFont.pointSize + 3.0));
+                id imgObj = (dcmFilesList && curImage >= 0 && curImage < (long)[dcmFilesList count]) ? [dcmFilesList objectAtIndex:curImage] : self.curDCM.imageObj;
+
+                // Top-Left: Patient Name, Patient ID, Study Description
+                CGFloat tlY = 4.0;
+                NSString *patName = nil;
+                NSString *patID = nil;
+                NSString *studyDesc = nil;
+                NSString *seriesDesc = nil;
+                NSString *modalityStr = nil;
+                NSDate *studyDate = nil;
+                @try {
+                    patName = [imgObj valueForKeyPath:@"series.study.name"];
+                    patID = [imgObj valueForKeyPath:@"series.study.patientID"];
+                    studyDesc = [imgObj valueForKeyPath:@"series.study.studyName"];
+                    seriesDesc = [imgObj valueForKeyPath:@"series.name"];
+                    modalityStr = [imgObj valueForKey:@"modality"];
+                    studyDate = [imgObj valueForKeyPath:@"series.study.date"];
+                } @catch (NSException *e) { }
+
+                if (patName.length > 0)
+                {
+                    [_metalRenderer drawString:patName font:annotFont color:annotColor atTopLeftPx:NSMakePoint(6.0, tlY) align:0 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                    tlY += lineH;
+                }
+                if (patID.length > 0)
+                {
+                    [_metalRenderer drawString:patID font:annotFont color:annotColor atTopLeftPx:NSMakePoint(6.0, tlY) align:0 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                    tlY += lineH;
+                }
+                if (annotations >= annotFull && seriesDesc.length > 0)
+                {
+                    [_metalRenderer drawString:seriesDesc font:annotFont color:annotColor atTopLeftPx:NSMakePoint(6.0, tlY) align:0 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                }
+
+                // Top-Right: Study Description & Date
+                CGFloat trY = 4.0;
+                if (studyDesc.length > 0)
+                {
+                    [_metalRenderer drawString:studyDesc font:annotFont color:annotColor atTopLeftPx:NSMakePoint(vpLogical.width - 6.0, trY) align:2 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                    trY += lineH;
+                }
+                if (studyDate)
+                {
+                    static NSDateFormatter *sMetalDateFmt = nil;
+                    if (!sMetalDateFmt)
+                    {
+                        sMetalDateFmt = [[NSDateFormatter alloc] init];
+                        [sMetalDateFmt setDateStyle:NSDateFormatterMediumStyle];
+                        [sMetalDateFmt setTimeStyle:NSDateFormatterShortStyle];
+                    }
+                    NSString *dateStr = [sMetalDateFmt stringFromDate:studyDate];
+                    if (dateStr.length > 0)
+                    {
+                        [_metalRenderer drawString:dateStr font:annotFont color:annotColor atTopLeftPx:NSMakePoint(vpLogical.width - 6.0, trY) align:2 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                        trY += lineH;
+                    }
+                }
+                if (modalityStr.length > 0)
+                {
+                    [_metalRenderer drawString:modalityStr font:annotFont color:annotColor atTopLeftPx:NSMakePoint(vpLogical.width - 6.0, trY) align:2 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                }
+
+                // Bottom-Left: Slice index, thickness/location, zoom
+                CGFloat blY = vpLogical.height - lineH - 4.0;
+                NSString *imIdxStr = [NSString stringWithFormat:@"Im: %d/%lu", (int)(curImage + 1), (unsigned long)[dcmPixList count]];
+                [_metalRenderer drawString:imIdxStr font:annotFont color:annotColor atTopLeftPx:NSMakePoint(6.0, blY) align:0 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                blY -= lineH;
+
+                float thk = 0.0f, loc = 0.0f;
+                [self getThickSlabThickness:&thk location:&loc];
+                if (thk != 0.0f || loc != 0.0f)
+                {
+                    NSString *thkStr = [NSString stringWithFormat:@"T: %.1f mm  L: %.1f mm", thk, loc];
+                    [_metalRenderer drawString:thkStr font:annotFont color:annotColor atTopLeftPx:NSMakePoint(6.0, blY) align:0 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                    blY -= lineH;
+                }
+                NSString *zoomStr = [NSString stringWithFormat:@"Zoom: %0.0f%%", (float)[self displayedScaleValue] * 100.0f];
+                [_metalRenderer drawString:zoomStr font:annotFont color:annotColor atTopLeftPx:NSMakePoint(6.0, blY) align:0 viewportSize:vpLogical backingScale:sf withShadow:YES];
+
+                // Bottom-Right: WL/WW and Matrix size
+                CGFloat brY = vpLogical.height - lineH - 4.0;
+                NSString *wlwwStr = (ww < 50.0f)
+                    ? [NSString stringWithFormat:@"WL: %.2f WW: %.2f", wl, ww]
+                    : [NSString stringWithFormat:@"WL: %d WW: %d", (int)wl, (int)ww];
+                [_metalRenderer drawString:wlwwStr font:annotFont color:annotColor atTopLeftPx:NSMakePoint(vpLogical.width - 6.0, brY) align:2 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                brY -= lineH;
+
+                if (annotations >= annotFull)
+                {
+                    NSString *matStr = [NSString stringWithFormat:@"%ld x %ld", (long)self.curDCM.pwidth, (long)self.curDCM.pheight];
+                    [_metalRenderer drawString:matStr font:annotFont color:annotColor atTopLeftPx:NSMakePoint(vpLogical.width - 6.0, brY) align:2 viewportSize:vpLogical backingScale:sf withShadow:YES];
+                }
+            }
+        }
+
+        // Repulsor circle
+        if (repulsorRadius != 0)
+        {
+            int circleRes = 32;
+            if (repulsorRadius > 50) circleRes = 60;
+            NSPoint pt = [self convertPointToBacking:repulsorPosition];
+            pt.y = H - pt.y;
+            simd_float2 circlePts[64];
+            for (int i = 0; i < circleRes; ++i)
+            {
+                float a = (float)i * (2.0f * (float)M_PI / (float)circleRes);
+                circlePts[i] = pxToNDC((float)pt.x + repulsorRadius * cosf(a) * scaleValue,
+                                       (float)pt.y + repulsorRadius * sinf(a) * scaleValue);
+            }
+            [_metalRenderer addFilledPolygonNDC:circlePts count:circleRes color:simd_make_float4(1.0f, 1.0f, 0.0f, repulsorAlpha)];
+        }
+
+        // ROI selector marquee
+        if (ROISelectorStartPoint.x != ROISelectorEndPoint.x || ROISelectorStartPoint.y != ROISelectorEndPoint.y)
+        {
+            NSPoint sPt = [self convertPointToBacking:ROISelectorStartPoint];
+            NSPoint ePt = [self convertPointToBacking:ROISelectorEndPoint];
+            float x0 = (float)MIN(sPt.x, ePt.x);
+            float x1 = (float)MAX(sPt.x, ePt.x);
+            float y0 = H - (float)MAX(sPt.y, ePt.y);
+            float y1 = H - (float)MIN(sPt.y, ePt.y);
+            [_metalRenderer addFilledRectNDC:pxToNDC(x0, y1) maxNDC:pxToNDC(x1, y0) color:simd_make_float4(0.8f, 0.8f, 1.0f, 0.3f)];
+            simd_float2 mPts[4] = { pxToNDC(x0, y0), pxToNDC(x1, y0), pxToNDC(x1, y1), pxToNDC(x0, y1) };
+            [_metalRenderer addPolylineNDC:mPts count:4 closed:YES color:simd_make_float4(0.8f, 0.8f, 1.0f, 0.9f) lineWidthPx:(float)sf viewportSize:vpBacking];
+        }
+
+        // Lazy IOSurface CGL bridge for subclasses overriding subDrawRect:/drawRectAnyway: or custom GL OSIROIs
+        BOOL hasCustomSubDraw = ([[self class] instanceMethodForSelector:@selector(subDrawRect:)] != [DCMView instanceMethodForSelector:@selector(subDrawRect:)]);
+        BOOL hasCustomDrawAnyway = ([[self class] instanceMethodForSelector:@selector(drawRectAnyway:)] != [DCMView instanceMethodForSelector:@selector(drawRectAnyway:)]);
+        BOOL hasCustomOSIROIs = NO;
+#ifndef OSIRIX_LIGHT
+        if (is2DViewer && [[self windowController] isKindOfClass:[ViewerController class]])
+        {
+            OSIVolumeWindow *vw = [[OSIEnvironment sharedEnvironment] volumeWindowForViewerController:(ViewerController *)[self windowController]];
+            if (vw && [[vw OSIROIs] count] > 0)
+                hasCustomOSIROIs = YES;
+        }
+#endif
+        if ((hasCustomSubDraw || hasCustomDrawAnyway || hasCustomOSIROIs) && annotations != annotNone)
+        {
+            [_metalRenderer flushOverlayGeometry];
+            [_metalRenderer compositeOpenGLOverlayWithBackingSize:backingRect.size drawBlock:^(CGLContextObj cgl_ctx, CGLPixelFormatObj cgl_pf) {
+                NSOpenGLContext *bridgeNSGL = [[[NSOpenGLContext alloc] initWithCGLContextObj:cgl_ctx] autorelease];
+                [bridgeNSGL makeCurrentContext];
+
+                glMatrixMode(GL_PROJECTION);
+                glLoadIdentity();
+                glMatrixMode(GL_MODELVIEW);
+                glLoadIdentity();
+                glScalef(2.0f / (xFlipped ? -W : W), -2.0f / (yFlipped ? -H : H), 1.0f);
+                glRotatef(rotation, 0.0f, 0.0f, 1.0f);
+                glTranslatef(origin.x, -origin.y, 0.0f);
+                glScalef(1.0f, pRatio, 1.0f);
+
+#ifndef OSIRIX_LIGHT
+                if (hasCustomOSIROIs)
+                    [[OSIEnvironment sharedEnvironment] drawDCMView:self];
+#endif
+                if (hasCustomSubDraw)
+                {
+                    [self subDrawRect:backingRect];
+                    self.scaleValue = scaleValue;
+                }
+                if (hasCustomDrawAnyway)
+                    [self drawRectAnyway:backingRect];
+            }];
+        }
+    }
+
+    [_metalRenderer flushOverlayGeometry];
+
+    if (gInvertColors && !forExport && ![stringID isEqualToString:@"export"])
+    {
+        [_metalRenderer drawInvertOutputPass];
+    }
+}
+
 - (void) drawRect:(NSRect)aRect withContext:(NSOpenGLContext *)ctx
 {
     long clutBars = CLUTBARS, annotations = annotationType;
@@ -8963,6 +9571,54 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
         drawLock = nil;
     }
     
+    // Metal 2D Renderer path (when enabled; otherwise 100% legacy OpenGL fallback)
+    if (![HorosMetalContext useMetal2DRenderer])
+    {
+        [_metalRenderer setMetalVisible:NO];
+    }
+    else if ([self isMetal2DActive])
+    {
+        @try
+        {
+            if (noScale)
+            {
+                self.scaleValue = 1.0f;
+                [self setOriginX:0 Y:0];
+            }
+
+            drawingFrameRect = aRect;
+            CGFloat backingScale = (sf > 0.0f) ? (CGFloat)sf : 1.0;
+            [_metalRenderer setMetalVisible:YES];
+            [_metalRenderer updateDrawableSize:aRect.size contentsScale:backingScale];
+
+            if (needToLoadTexture || (self.curDCM != nil && ![_metalRenderer hasPrimarySlice]))
+                [self loadTexturesCompute];
+
+            simd_float4 clearCol = whiteBackground
+                ? simd_make_float4(1.0f, 1.0f, 1.0f, 1.0f)
+                : simd_make_float4(0.0f, 0.0f, 0.0f, 1.0f);
+
+            if ([_metalRenderer beginFrameWithClearColor:clearCol backingSize:aRect.size])
+            {
+                [self _drawMetalContentWithBackingRect:aRect
+                                           annotations:annotations
+                                              clutBars:clutBars
+                                            is2DViewer:is2DViewer
+                                             frontMost:frontMost
+                                             forExport:NO];
+                [_metalRenderer endFrameAndPresent];
+            }
+        }
+        @catch (NSException *e)
+        {
+            N2LogExceptionWithStackTrace(e);
+        }
+
+        drawingFrameRect = [self convertRectToBacking:[self frame]];
+        (void)[self _checkHasChanged:YES];
+        return;
+    }
+
     [ctx makeCurrentContext];
     if( ctx == nil)
         return;
@@ -10630,6 +11286,54 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
             *spp = 3;
             *bpp = 8;
             
+            if ([self isMetal2DActive])
+            {
+                NSSize renderSize = drawingFrameRect.size;
+                if (renderSize.width < 1.0 || renderSize.height < 1.0)
+                    renderSize = smartCroppedRect.size;
+
+                if (needToLoadTexture || (self.curDCM != nil && ![_metalRenderer hasPrimarySlice]))
+                    [self loadTexturesCompute];
+
+                simd_float4 clearCol = whiteBackground
+                    ? simd_make_float4(1.0f, 1.0f, 1.0f, 1.0f)
+                    : simd_make_float4(0.0f, 0.0f, 0.0f, 1.0f);
+
+                if ([_metalRenderer beginOffscreenFrameWithSize:renderSize clearColor:clearCol])
+                {
+                    NSRect fullRect = NSMakeRect(0, 0, renderSize.width, renderSize.height);
+                    long exportAnnot = removeGraphical ? annotNone : annotationType;
+                    [self _drawMetalContentWithBackingRect:fullRect
+                                               annotations:exportAnnot
+                                                  clutBars:removeGraphical ? barHide : CLUTBARS
+                                                is2DViewer:[self is2DViewer]
+                                                 frontMost:NO
+                                                 forExport:YES];
+                    NSData *rgbData = [_metalRenderer endOffscreenFrameAndReadRGB24];
+                    if (rgbData && [rgbData length] >= (NSUInteger)(renderSize.width * renderSize.height * 3))
+                    {
+                        long outW = *width;
+                        long outH = *height;
+                        buf = malloc((size_t)(outW * outH * 3));
+                        if (buf)
+                        {
+                            const unsigned char *src = (const unsigned char *)[rgbData bytes];
+                            long fullW = (long)renderSize.width;
+                            long fullH = (long)renderSize.height;
+                            long cropX = MAX(0L, MIN(fullW - outW, (long)smartCroppedRect.origin.x));
+                            long cropY = MAX(0L, MIN(fullH - outH, (long)smartCroppedRect.origin.y));
+                            for (long row = 0; row < outH; ++row)
+                            {
+                                memcpy(buf + row * outW * 3,
+                                       src + ((cropY + row) * fullW + cropX) * 3,
+                                       (size_t)(outW * 3));
+                            }
+                            return buf;
+                        }
+                    }
+                }
+            }
+
             buf = calloc( 1, 10 + *width * *height * 4 * *bpp/8);
             if( buf)
             {
@@ -12519,6 +13223,85 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
     
     @try 
     {
+        if ([self isMetal2DActive])
+        {
+            if (self.curDCM)
+            {
+                if (noScale == YES)
+                    [self.curDCM changeWLWW:127 :256];
+
+                BOOL isRGBSlice = (self.curDCM.isRGB || [self.curDCM thickSlabVRActivated] || self.curDCM.isLUT12Bit);
+                if (isRGBSlice)
+                {
+                    if (self.curDCM.needToCompute8bitRepresentation)
+                        [self.curDCM compute8bitRepresentation];
+                    const uint8_t *argb = (const uint8_t *)[self.curDCM baseAddr];
+                    if (!argb)
+                        argb = (const uint8_t *)[self.curDCM fImage];
+                    if (argb)
+                        [_metalRenderer uploadPrimarySliceARGB8:argb width:self.curDCM.pwidth height:self.curDCM.pheight];
+                }
+                else
+                {
+                    float *fImg = [self.curDCM computefImage];
+                    if (!fImg)
+                        fImg = self.curDCM.fImage;
+                    if (fImg)
+                        [_metalRenderer uploadPrimarySliceFloat:fImg width:self.curDCM.pwidth height:self.curDCM.pheight];
+                }
+
+                [_metalRenderer uploadPrimaryCLUTRed:redTable green:greenTable blue:blueTable alpha:opaqueTable];
+            }
+
+            if (blendingView && blendingView.curDCM)
+            {
+                DCMPix *bPix = blendingView.curDCM;
+                BOOL bIsRGB = (bPix.isRGB || [bPix thickSlabVRActivated] || bPix.isLUT12Bit);
+                if (bIsRGB)
+                {
+                    if (bPix.needToCompute8bitRepresentation)
+                        [bPix compute8bitRepresentation];
+                    const uint8_t *argb = (const uint8_t *)[bPix baseAddr];
+                    if (!argb)
+                        argb = (const uint8_t *)[bPix fImage];
+                    if (argb)
+                        [_metalRenderer uploadBlendingSliceARGB8:argb width:bPix.pwidth height:bPix.pheight];
+                }
+                else
+                {
+                    float *fImg = [bPix computefImage];
+                    if (!fImg)
+                        fImg = bPix.fImage;
+                    if (fImg)
+                        [_metalRenderer uploadBlendingSliceFloat:fImg width:bPix.pwidth height:bPix.pheight];
+                }
+
+                unsigned char *bred = nil, *bgreen = nil, *bblue = nil;
+                if ([[[NSUserDefaults standardUserDefaults] stringForKey:@"PET Clut Mode"] isEqualToString:@"B/W Inverse"])
+                {
+                    if (PETredTable == nil)
+                        [DCMView computePETBlendingCLUT];
+                    bred = PETredTable;
+                    bgreen = PETgreenTable;
+                    bblue = PETblueTable;
+                }
+                else
+                {
+                    [blendingView getCLUT:&bred :&bgreen :&bblue];
+                }
+                if (bred && bgreen && bblue)
+                    [_metalRenderer uploadBlendingCLUTRed:bred green:bgreen blue:bblue alpha:alphaTable];
+            }
+            else
+            {
+                [_metalRenderer clearBlendingSlice];
+            }
+
+            needToLoadTexture = NO;
+            [drawLock unlock];
+            return;
+        }
+
         pTextureName = [self loadTextureIn:pTextureName blending:NO colorBuf:&colorBuf textureX:&textureX textureY:&textureY redTable: redTable greenTable:greenTable blueTable:blueTable textureWidth:&textureWidth textureHeight:&textureHeight resampledBaseAddr:&resampledBaseAddr resampledBaseAddrSize:&resampledBaseAddrSize];
         
         if( blendingView)

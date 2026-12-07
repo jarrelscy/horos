@@ -853,6 +853,13 @@
 		A9C5496610FF2C9F0026EA70 /* DICOMTLS.m in Sources */ = {isa = PBXBuildFile; fileRef = A9C5496410FF2C9F0026EA70 /* DICOMTLS.m */; };
 		A9C5497210FF2C9F0026EA70 /* HorosKeychain.h in Headers */ = {isa = PBXBuildFile; fileRef = A9C5497010FF2C9F0026EA70 /* HorosKeychain.h */; };
 		A9C5497310FF2C9F0026EA70 /* HorosKeychain.m in Sources */ = {isa = PBXBuildFile; fileRef = A9C5497110FF2C9F0026EA70 /* HorosKeychain.m */; };
+		BB2233445566778899000101 /* HorosMetalContext.mm in Sources */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000201 /* HorosMetalContext.mm */; settings = {COMPILER_FLAGS = "-std=c++17"; }; };
+		BB2233445566778899000102 /* HorosMetal2DRenderer.mm in Sources */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000202 /* HorosMetal2DRenderer.mm */; settings = {COMPILER_FLAGS = "-std=c++17"; }; };
+		BB2233445566778899000103 /* HorosMetal3DRenderer.mm in Sources */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000203 /* HorosMetal3DRenderer.mm */; settings = {COMPILER_FLAGS = "-std=c++17"; }; };
+		BB2233445566778899000104 /* HorosMetalShaders.metal in Resources */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000204 /* HorosMetalShaders.metal */; };
+		BB2233445566778899000105 /* HorosMetalShaderTypes.h in Resources */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000205 /* HorosMetalShaderTypes.h */; };
+		BB2233445566778899000106 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000206 /* Metal.framework */; };
+		BB2233445566778899000107 /* IOSurface.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB2233445566778899000207 /* IOSurface.framework */; };
 		A9C63A9C09BD7C5D00E312AE /* cerveau_icon.jpg in Resources */ = {isa = PBXBuildFile; fileRef = A9C63A9B09BD7C5D00E312AE /* cerveau_icon.jpg */; };
 		A9D18CE60F65120000476DBD /* RotateAxisCursor.png in Resources */ = {isa = PBXBuildFile; fileRef = A9D18CE50F65120000476DBD /* RotateAxisCursor.png */; };
 		A9D4D0490F738BEA00483A3A /* loupe.png in Resources */ = {isa = PBXBuildFile; fileRef = A9D4D0480F738BEA00483A3A /* loupe.png */; };
@@ -4097,6 +4104,13 @@
 		A9C5496410FF2C9F0026EA70 /* DICOMTLS.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = DICOMTLS.m; sourceTree = "<group>"; };
 		A9C5497010FF2C9F0026EA70 /* HorosKeychain.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = HorosKeychain.h; sourceTree = "<group>"; };
 		A9C5497110FF2C9F0026EA70 /* HorosKeychain.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = HorosKeychain.m; sourceTree = "<group>"; };
+		BB2233445566778899000201 /* HorosMetalContext.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = Metal/HorosMetalContext.mm; sourceTree = "<group>"; };
+		BB2233445566778899000202 /* HorosMetal2DRenderer.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = Metal/HorosMetal2DRenderer.mm; sourceTree = "<group>"; };
+		BB2233445566778899000203 /* HorosMetal3DRenderer.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = Metal/HorosMetal3DRenderer.mm; sourceTree = "<group>"; };
+		BB2233445566778899000204 /* HorosMetalShaders.metal */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; path = Metal/HorosMetalShaders.metal; sourceTree = "<group>"; };
+		BB2233445566778899000205 /* HorosMetalShaderTypes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Metal/HorosMetalShaderTypes.h; sourceTree = "<group>"; };
+		BB2233445566778899000206 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
+		BB2233445566778899000207 /* IOSurface.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOSurface.framework; path = System/Library/Frameworks/IOSurface.framework; sourceTree = SDKROOT; };
 		A9C63A9B09BD7C5D00E312AE /* cerveau_icon.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = cerveau_icon.jpg; sourceTree = "<group>"; };
 		A9D18CE50F65120000476DBD /* RotateAxisCursor.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = RotateAxisCursor.png; sourceTree = "<group>"; };
 		A9D4D0480F738BEA00483A3A /* loupe.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = loupe.png; sourceTree = "<group>"; };
@@ -5714,6 +5728,8 @@
 				8406956310B6800E00C37AD0 /* SystemConfiguration.framework in Frameworks */,
 				A997B15710E0C412004C5BB1 /* SecurityInterface.framework in Frameworks */,
 				841524C5113D6BDB008250E6 /* QuartzCore.framework in Frameworks */,
+				BB2233445566778899000106 /* Metal.framework in Frameworks */,
+				BB2233445566778899000107 /* IOSurface.framework in Frameworks */,
 				439B8C141A19CCC300F396D7 /* 3DconnexionClient.framework in Frameworks */,
 				9966A2E71AE0C55600F2D81A /* DCM.framework in Frameworks */,
 			);
@@ -7585,6 +7601,11 @@
 				A9C5496410FF2C9F0026EA70 /* DICOMTLS.m */,
 				A9C5497010FF2C9F0026EA70 /* HorosKeychain.h */,
 				A9C5497110FF2C9F0026EA70 /* HorosKeychain.m */,
+				BB2233445566778899000201 /* HorosMetalContext.mm */,
+				BB2233445566778899000202 /* HorosMetal2DRenderer.mm */,
+				BB2233445566778899000203 /* HorosMetal3DRenderer.mm */,
+				BB2233445566778899000204 /* HorosMetalShaders.metal */,
+				BB2233445566778899000205 /* HorosMetalShaderTypes.h */,
 			);
 			name = Network;
 			sourceTree = "<group>";
@@ -10377,6 +10398,8 @@
 				A93F03FA0F6FD1C000C45CCD /* MPRMousePositionShow.png in Resources */,
 				A9C4D9470F72987900B5B9A1 /* Loupe.xib in Resources */,
 				A9D4D0490F738BEA00483A3A /* loupe.png in Resources */,
+				BB2233445566778899000104 /* HorosMetalShaders.metal in Resources */,
+				BB2233445566778899000105 /* HorosMetalShaderTypes.h in Resources */,
 				A9D4D06D0F73922500483A3A /* loupeMask.png in Resources */,
 				CE1C4EF20FDA6F4600185561 /* nameDictionary.plist in Resources */,
 				991B8B5C1BB8B279006AF439 /* O2HMigrationAssistant.png in Resources */,
@@ -11334,6 +11357,9 @@
 				CE2119CA10E4C25300F9C50C /* CSMailMailClient.m in Sources */,
 				A9C5496610FF2C9F0026EA70 /* DICOMTLS.m in Sources */,
 				A9C5497310FF2C9F0026EA70 /* HorosKeychain.m in Sources */,
+				BB2233445566778899000101 /* HorosMetalContext.mm in Sources */,
+				BB2233445566778899000102 /* HorosMetal2DRenderer.mm in Sources */,
+				BB2233445566778899000103 /* HorosMetal3DRenderer.mm in Sources */,
 				AB10FAAE11293378009EB238 /* N2Debug.mm in Sources */,
 				AB10FAB011293378009EB238 /* N2Operators.mm in Sources */,
 				AB10FAB211293378009EB238 /* N2MinMax.mm in Sources */,

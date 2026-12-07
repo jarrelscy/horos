@@ -1593,3 +1593,451 @@ struct HorosTextCacheEntry {
 }
 
 @end
+
+// ============================================================================
+// ROI (HorosMetal) -- Metal 2D ROI rendering kept out of ROI.m to avoid
+// importing <simd/simd.h> into ROI.m (which is compiled with -ffast-math).
+// ============================================================================
+
+#import "../ROI.h"
+#import "../DCMView.h"
+#import "../DCMPix.h"
+#import "../MyPoint.h"
+
+@interface ROI (HorosMetalPrivate)
+- (BOOL)isTextualDataDisplayed;
+- (void)prepareTextualData:(NSPoint)pt;
+@end
+
+@implementation ROI (HorosMetal)
+
+- (BOOL)_horosMetalDrawTextualDataWithFontHeight:(float)fontHeightParam moved:(BOOL)moved
+{
+	if (curView && [curView isMetal2DActive] && curView.metalRenderer.isFrameActive)
+	{
+		HorosMetal2DRenderer *renderer = curView.metalRenderer;
+		NSRect dfr = [curView drawingFrameRect];
+		float W = (float)dfr.size.width;
+		float H = (float)dfr.size.height;
+		if (W < 1.0f || H < 1.0f)
+			return YES;
+		CGFloat sf = (curView.window && curView.window.backingScaleFactor > 0.0) ? curView.window.backingScaleFactor : 1.0;
+		NSSize vpBacking = dfr.size;
+		NSSize vpLogical = NSMakeSize(W / sf, H / sf);
+
+		if (moved && ![curView suppressLabels] && self.isTextualDataDisplayed)
+		{
+			NSPoint anchor = originAnchor;
+			if (type == tPlain)
+				anchor = [curView ConvertFromGL2View:NSMakePoint(textureDownRightCornerX - textureWidth / 2, textureDownRightCornerY - textureHeight / 2)];
+			simd_float2 p0 = simd_make_float2((float)NSMinX(drawRect) * (2.0f / W), -(float)NSMidY(drawRect) * (2.0f / H));
+			simd_float2 p1 = simd_make_float2((float)anchor.x * (2.0f / W), -(float)anchor.y * (2.0f / H));
+			[renderer addLineFromNDC:p0 toNDC:p1 color:simd_make_float4(1.0f, 1.0f, 1.0f, 0.55f) lineWidthPx:(float)sf viewportSize:vpBacking];
+		}
+
+		if (self.isTextualDataDisplayed)
+		{
+			if (type != tText)
+			{
+				if (mode != ROI_sleep)
+				{
+					simd_float2 rMin = simd_make_float2((float)drawRect.origin.x * (2.0f / W), -(float)(drawRect.origin.y + drawRect.size.height) * (2.0f / H));
+					simd_float2 rMax = simd_make_float2((float)(drawRect.origin.x + drawRect.size.width) * (2.0f / W), -(float)drawRect.origin.y * (2.0f / H));
+					[renderer addFilledRectNDC:rMin maxNDC:rMax color:simd_make_float4(0.25f, 0.0f, 0.0f, 0.45f)];
+				}
+
+				NSFont *lblFont = curView.fontGL ? curView.fontGL : [NSFont systemFontOfSize:12.0];
+				NSColor *lblColor = [NSColor colorWithCalibratedRed:(float)color.red / 65535.0f
+															  green:(float)color.green / 65535.0f
+															   blue:(float)color.blue / 65535.0f
+															  alpha:1.0f];
+				CGFloat baseX = (drawRect.origin.x + W * 0.5) / sf + 4.0;
+				CGFloat baseY = (drawRect.origin.y + H * 0.5) / sf + 2.0;
+				CGFloat lineStep = (fontHeightParam > 0.0f) ? (CGFloat)fontHeightParam : (lblFont.pointSize + 3.0);
+
+				NSString *lines[6] = { textualBoxLine1, textualBoxLine2, textualBoxLine3, textualBoxLine4, textualBoxLine5, textualBoxLine6 };
+				long lineIdx = 0;
+				for (int li = 0; li < 6; ++li)
+				{
+					if (lines[li].length > 0)
+					{
+						[renderer drawString:lines[li]
+										font:lblFont
+									   color:lblColor
+								 atTopLeftPx:NSMakePoint(baseX, baseY + lineIdx * lineStep)
+									   align:0
+								viewportSize:vpLogical
+								backingScale:sf
+								  withShadow:YES];
+						lineIdx++;
+					}
+				}
+			}
+		}
+		else
+		{
+			drawRect = NSMakeRect(0, 0, 0, 0);
+		}
+		return YES;
+	}
+
+
+    return NO;
+}
+
+- (BOOL)_horosMetalDrawROIWithScaleValue:(float)scaleValue
+                                 offsetX:(float)offsetx
+                                 offsetY:(float)offsety
+                           pixelSpacingX:(float)spacingX
+                           pixelSpacingY:(float)spacingY
+                     highlightIfSelected:(BOOL)highlightIfSelected
+                               thickness:(float)thick
+                      prepareTextualData:(BOOL)prepareTextualData
+                      backingScaleFactor:(float)backingScaleFactor
+{
+		if (curView && [curView isMetal2DActive] && curView.metalRenderer.isFrameActive)
+		{
+			HorosMetal2DRenderer *renderer = curView.metalRenderer;
+			NSRect dfr = [curView drawingFrameRect];
+			float W = (float)dfr.size.width;
+			float H = (float)dfr.size.height;
+			if (W >= 1.0f && H >= 1.0f && curView.curDCM != nil)
+			{
+				float sf = (backingScaleFactor > 0.0f) ? backingScaleFactor : 1.0f;
+				NSSize vpBacking = dfr.size;
+				NSSize vpLogical = NSMakeSize(W / sf, H / sf);
+				float pRatio = (curView.curDCM.pixelRatio != 0.0f) ? curView.curDCM.pixelRatio : 1.0f;
+
+				simd_float4x4 imgToNDC = [HorosMetal2DRenderer imageToNDCMatrixWithViewportWidth:W
+																						  height:H
+																						   scale:scaleValue
+																						  origin:curView.origin
+																					 rotationDeg:curView.rotation
+																						xFlipped:curView.xFlipped
+																						yFlipped:curView.yFlipped
+																					  pixelRatio:pRatio
+																					  imageWidth:(float)curView.curDCM.pwidth
+																					 imageHeight:(float)curView.curDCM.pheight];
+
+				simd_float2 (^toNDC)(float, float) = ^simd_float2(float px, float py) {
+					simd_float4 p = simd_mul(imgToNDC, simd_make_float4(px, py, 0.0f, 1.0f));
+					return simd_make_float2(p.x, p.y);
+				};
+
+				float rCol = (float)color.red / 65535.0f;
+				float gCol = (float)color.green / 65535.0f;
+				float bCol = (float)color.blue / 65535.0f;
+				float aCol = (opacity > 0.0f) ? opacity : 1.0f;
+				if (highlightIfSelected && mode != ROI_sleep)
+				{
+					rCol = 1.0f; gCol = 0.0f; bCol = 0.0f; aCol = 1.0f;
+				}
+				simd_float4 strokeColor = simd_make_float4(rCol, gCol, bCol, aCol);
+				simd_float4 handleColor = simd_make_float4(1.0f, 1.0f, 0.0f, 1.0f);
+				float lw = MAX(1.0f, thick) * sf;
+				float handleSz = 5.0f * sf;
+				BOOL showHandles = (mode == ROI_selected || mode == ROI_selectedModify || mode == ROI_drawing);
+
+				NSPoint anchorPt = NSZeroPoint;
+				BOOL hasAnchor = NO;
+
+				switch (type)
+				{
+					case tMesure:
+					case tArrow:
+					{
+						if ([points count] >= 2)
+						{
+							NSPoint p0 = [[points objectAtIndex:0] point];
+							NSPoint p1 = [[points objectAtIndex:1] point];
+							simd_float2 n0 = toNDC((float)p0.x, (float)p0.y);
+							simd_float2 n1 = toNDC((float)p1.x, (float)p1.y);
+							[renderer addLineFromNDC:n0 toNDC:n1 color:strokeColor lineWidthPx:lw viewportSize:vpBacking];
+
+							if (type == tArrow)
+							{
+								float dx = (float)(p0.x - p1.x);
+								float dy = (float)(p0.y - p1.y);
+								float len = hypotf(dx, dy);
+								if (len > 1e-4f)
+								{
+									float ux = dx / len, uy = dy / len;
+									float headLen = MAX(8.0f / MAX(scaleValue, 0.1f), 6.0f);
+									float headW = headLen * 0.45f;
+									float bx = (float)p0.x - ux * headLen;
+									float by = (float)p0.y - uy * headLen;
+									simd_float2 tri[3] = {
+										n0,
+										toNDC(bx - uy * headW, by + ux * headW),
+										toNDC(bx + uy * headW, by - ux * headW)
+									};
+									[renderer addFilledPolygonNDC:tri count:3 color:strokeColor];
+								}
+							}
+
+							if (showHandles)
+							{
+								[renderer addPointNDC:n0 sizePx:handleSz color:handleColor viewportSize:vpBacking];
+								[renderer addPointNDC:n1 sizePx:handleSz color:handleColor viewportSize:vpBacking];
+							}
+							anchorPt = p1;
+							hasAnchor = YES;
+							if (prepareTextualData)
+							{
+								if (type == tMesure)
+								{
+									double dxMm = (p1.x - p0.x) * (spacingX > 0 ? spacingX : 1.0);
+									double dyMm = (p1.y - p0.y) * (spacingY > 0 ? spacingY : 1.0);
+									double distMm = hypot(dxMm, dyMm);
+									if (spacingX > 0 && spacingY > 0)
+										self.textualBoxLine1 = (distMm >= 10.0) ? [NSString stringWithFormat:@"Length: %.2f cm", distMm / 10.0] : [NSString stringWithFormat:@"Length: %.2f mm", distMm];
+									else
+										self.textualBoxLine1 = [NSString stringWithFormat:@"Length: %.1f px", distMm];
+								}
+								else if (name.length > 0 && ![name isEqualToString:@"Unnamed"])
+								{
+									self.textualBoxLine1 = name;
+								}
+							}
+						}
+						break;
+					}
+
+					case tROI:
+					{
+						NSPoint c0 = NSMakePoint(rect.origin.x, rect.origin.y);
+						NSPoint c1 = NSMakePoint(rect.origin.x + rect.size.width, rect.origin.y);
+						NSPoint c2 = NSMakePoint(rect.origin.x + rect.size.width, rect.origin.y + rect.size.height);
+						NSPoint c3 = NSMakePoint(rect.origin.x, rect.origin.y + rect.size.height);
+						simd_float2 quad[4] = {
+							toNDC((float)c0.x, (float)c0.y),
+							toNDC((float)c1.x, (float)c1.y),
+							toNDC((float)c2.x, (float)c2.y),
+							toNDC((float)c3.x, (float)c3.y)
+						};
+						[renderer addPolylineNDC:quad count:4 closed:YES color:strokeColor lineWidthPx:lw viewportSize:vpBacking];
+						if (showHandles)
+						{
+							for (int k = 0; k < 4; ++k)
+								[renderer addPointNDC:quad[k] sizePx:handleSz color:handleColor viewportSize:vpBacking];
+						}
+						anchorPt = c2;
+						hasAnchor = YES;
+						if (prepareTextualData && pix)
+						{
+							float mean = 0, total = 0, dev = 0, rmin = 0, rmax = 0;
+							[pix computeROI:self :&mean :&total :&dev :&rmin :&rmax];
+							self.textualBoxLine1 = [NSString stringWithFormat:@"Mean: %.1f  SDev: %.1f", mean, dev];
+							self.textualBoxLine2 = [NSString stringWithFormat:@"Area: %.2f cm2", [self roiArea]];
+						}
+						break;
+					}
+
+					case tOval:
+					{
+						const int N = 64;
+						simd_float2 ovalPts[N];
+						float cx = (float)rect.origin.x;
+						float cy = (float)rect.origin.y;
+						float rx = (float)rect.size.width;
+						float ry = (float)rect.size.height;
+						for (int k = 0; k < N; ++k)
+						{
+							float a = (float)k * (2.0f * (float)M_PI / (float)N);
+							ovalPts[k] = toNDC(cx + rx * cosf(a), cy + ry * sinf(a));
+						}
+						[renderer addPolylineNDC:ovalPts count:N closed:YES color:strokeColor lineWidthPx:lw viewportSize:vpBacking];
+						if (showHandles)
+						{
+							[renderer addPointNDC:toNDC(cx - rx, cy) sizePx:handleSz color:handleColor viewportSize:vpBacking];
+							[renderer addPointNDC:toNDC(cx + rx, cy) sizePx:handleSz color:handleColor viewportSize:vpBacking];
+							[renderer addPointNDC:toNDC(cx, cy - ry) sizePx:handleSz color:handleColor viewportSize:vpBacking];
+							[renderer addPointNDC:toNDC(cx, cy + ry) sizePx:handleSz color:handleColor viewportSize:vpBacking];
+						}
+						anchorPt = NSMakePoint(cx + rx * 0.25f, cy + ry);
+						hasAnchor = YES;
+						if (prepareTextualData && pix)
+						{
+							float mean = 0, total = 0, dev = 0, rmin = 0, rmax = 0;
+							[pix computeROI:self :&mean :&total :&dev :&rmin :&rmax];
+							self.textualBoxLine1 = [NSString stringWithFormat:@"Mean: %.1f  SDev: %.1f", mean, dev];
+							self.textualBoxLine2 = [NSString stringWithFormat:@"Area: %.2f cm2", [self roiArea]];
+						}
+						break;
+					}
+
+					case tCPolygon:
+					case tOPolygon:
+					case tPencil:
+					case tAngle:
+					case tAxis:
+					case tDynAngle:
+					case tTAGT:
+					{
+						NSUInteger cnt = [points count];
+						if (cnt >= 2)
+						{
+							simd_float2 *ndcPts = (simd_float2 *)malloc(cnt * sizeof(simd_float2));
+							if (ndcPts)
+							{
+								for (NSUInteger k = 0; k < cnt; ++k)
+								{
+									NSPoint p = [[points objectAtIndex:k] point];
+									ndcPts[k] = toNDC((float)p.x, (float)p.y);
+								}
+								BOOL closed = (type == tCPolygon || type == tPencil);
+								[renderer addPolylineNDC:ndcPts count:cnt closed:closed color:strokeColor lineWidthPx:lw viewportSize:vpBacking];
+								if (showHandles)
+								{
+									for (NSUInteger k = 0; k < cnt; ++k)
+										[renderer addPointNDC:ndcPts[k] sizePx:handleSz color:handleColor viewportSize:vpBacking];
+								}
+								free(ndcPts);
+							}
+							anchorPt = [[points lastObject] point];
+							hasAnchor = YES;
+							if (prepareTextualData)
+							{
+								if ((type == tAngle || type == tDynAngle) && cnt >= 3)
+								{
+									float ang = [self Angle:[[points objectAtIndex:0] point] :[[points objectAtIndex:1] point] :[[points objectAtIndex:2] point]];
+									self.textualBoxLine1 = [NSString stringWithFormat:@"Angle: %.1f deg", ang];
+								}
+								else if ((type == tCPolygon || type == tPencil) && pix)
+								{
+									float mean = 0, total = 0, dev = 0, rmin = 0, rmax = 0;
+									[pix computeROI:self :&mean :&total :&dev :&rmin :&rmax];
+									self.textualBoxLine1 = [NSString stringWithFormat:@"Mean: %.1f  SDev: %.1f", mean, dev];
+									self.textualBoxLine2 = [NSString stringWithFormat:@"Area: %.2f cm2", [self roiArea]];
+								}
+								else if (name.length > 0 && ![name isEqualToString:@"Unnamed"])
+								{
+									self.textualBoxLine1 = name;
+								}
+							}
+						}
+						break;
+					}
+
+					case t2DPoint:
+					{
+						float cx = (float)rect.origin.x;
+						float cy = (float)rect.origin.y;
+						float rPx = 6.0f / MAX(scaleValue, 0.1f);
+						[renderer addLineFromNDC:toNDC(cx - rPx, cy) toNDC:toNDC(cx + rPx, cy) color:strokeColor lineWidthPx:lw viewportSize:vpBacking];
+						[renderer addLineFromNDC:toNDC(cx, cy - rPx) toNDC:toNDC(cx, cy + rPx) color:strokeColor lineWidthPx:lw viewportSize:vpBacking];
+						const int N = 24;
+						simd_float2 cPts[N];
+						for (int k = 0; k < N; ++k)
+						{
+							float a = (float)k * (2.0f * (float)M_PI / (float)N);
+							cPts[k] = toNDC(cx + rPx * cosf(a), cy + rPx * sinf(a));
+						}
+						[renderer addPolylineNDC:cPts count:N closed:YES color:strokeColor lineWidthPx:lw viewportSize:vpBacking];
+						[renderer addPointNDC:toNDC(cx, cy) sizePx:handleSz color:handleColor viewportSize:vpBacking];
+						anchorPt = rect.origin;
+						hasAnchor = YES;
+						if (prepareTextualData && name.length > 0)
+							self.textualBoxLine1 = name;
+						break;
+					}
+
+					case tText:
+					{
+						simd_float2 nPt = toNDC((float)rect.origin.x, (float)rect.origin.y);
+						if (showHandles)
+							[renderer addPointNDC:nPt sizePx:handleSz color:handleColor viewportSize:vpBacking];
+						if (name.length > 0)
+						{
+							CGFloat lx = ((nPt.x + 1.0f) * 0.5f) * vpLogical.width;
+							CGFloat ly = ((1.0f - nPt.y) * 0.5f) * vpLogical.height;
+							NSFont *txtFont = curView.fontGL ? curView.fontGL : [NSFont systemFontOfSize:13.0];
+							NSColor *txtColor = [NSColor colorWithCalibratedRed:rCol green:gCol blue:bCol alpha:aCol];
+							[renderer drawString:name font:txtFont color:txtColor atTopLeftPx:NSMakePoint(lx, ly) align:1 viewportSize:vpLogical backingScale:sf withShadow:YES];
+						}
+						break;
+					}
+
+					case tPlain:
+					{
+						if (textureBuffer && textureWidth > 0 && textureHeight > 0)
+						{
+							id<MTLDevice> dev = [HorosMetalContext sharedContext].device;
+							if (dev)
+							{
+								MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+																												  width:(NSUInteger)textureWidth
+																												 height:(NSUInteger)textureHeight
+																											  mipmapped:NO];
+								desc.usage = MTLTextureUsageShaderRead;
+								id<MTLTexture> maskTex = [dev newTextureWithDescriptor:desc];
+								if (maskTex)
+								{
+									NSUInteger count = (NSUInteger)textureWidth * (NSUInteger)textureHeight;
+									uint8_t *rgba = (uint8_t *)malloc(count * 4);
+									if (rgba)
+									{
+										for (NSUInteger idx = 0; idx < count; ++idx)
+										{
+											uint8_t v = textureBuffer[idx] ? 255 : 0;
+											rgba[idx * 4 + 0] = 255;
+											rgba[idx * 4 + 1] = 255;
+											rgba[idx * 4 + 2] = 255;
+											rgba[idx * 4 + 3] = v;
+										}
+										[maskTex replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)textureWidth, (NSUInteger)textureHeight)
+												   mipmapLevel:0
+													 withBytes:rgba
+												   bytesPerRow:(NSUInteger)textureWidth * 4];
+										free(rgba);
+
+										float x0 = (float)textureUpLeftCornerX;
+										float y0 = (float)textureUpLeftCornerY;
+										float x1 = (float)(textureDownRightCornerX + 1);
+										float y1 = (float)(textureDownRightCornerY + 1);
+										simd_float2 quadNDC[4] = {
+											toNDC(x0, y0), // TL
+											toNDC(x1, y0), // TR
+											toNDC(x0, y1), // BL
+											toNDC(x1, y1)  // BR
+										};
+										const simd_float2 uvs[4] = {
+											simd_make_float2(0.0f, 0.0f),
+											simd_make_float2(1.0f, 0.0f),
+											simd_make_float2(0.0f, 1.0f),
+											simd_make_float2(1.0f, 1.0f)
+										};
+										[renderer drawTexture:maskTex inQuadNDC:quadNDC uvs:uvs tint:strokeColor premultiplied:NO];
+									}
+									[maskTex release];
+								}
+							}
+							anchorPt = NSMakePoint(textureDownRightCornerX - textureWidth * 0.5, textureDownRightCornerY - textureHeight * 0.5);
+							hasAnchor = YES;
+							if (prepareTextualData && pix)
+							{
+								float mean = 0, total = 0, dev = 0, rmin = 0, rmax = 0;
+								[pix computeROI:self :&mean :&total :&dev :&rmin :&rmax];
+								self.textualBoxLine1 = [NSString stringWithFormat:@"Mean: %.1f  SDev: %.1f", mean, dev];
+								self.textualBoxLine2 = [NSString stringWithFormat:@"Area: %.2f cm2", [self roiArea]];
+							}
+						}
+						break;
+					}
+
+					default:
+						break;
+				}
+
+				if (prepareTextualData && hasAnchor)
+					[self prepareTextualData:anchorPt];
+			}
+
+			return YES;
+		}
+
+
+    return NO;
+}
+
+@end

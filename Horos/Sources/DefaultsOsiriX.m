@@ -1741,6 +1741,8 @@ static NSHost *currentHost = nil;
 	[defaultValues setObject:[NSNumber numberWithInt:0] forKey:@"displayCalciumScore"];
 	[defaultValues setObject:[NSNumber numberWithInt:0] forKey:@"CalciumScoreCTType"];
     [defaultValues setObject: @YES forKey: @"defaultShading"];
+    [defaultValues setObject: @YES forKey: @"UseMetal2DRenderer"];
+    [defaultValues setObject: @YES forKey: @"UseMetal3DRenderer"];
     [defaultValues setObject: @YES forKey: @"dontDeleteStudiesIfInAlbum"];
 		
 	[defaultValues setObject:[NSNumber numberWithBool:YES] forKey:OsirixWadoServiceEnabledDefaultsKey];

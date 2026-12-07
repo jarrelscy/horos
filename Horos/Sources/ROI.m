@@ -51,6 +51,19 @@
 
 #import "DCMUSRegion.h"   // mapping ultrason
 
+@interface ROI (HorosMetal)
+- (BOOL)_horosMetalDrawTextualDataWithFontHeight:(float)fontHeightParam moved:(BOOL)moved;
+- (BOOL)_horosMetalDrawROIWithScaleValue:(float)scaleValue
+                                 offsetX:(float)offsetx
+                                 offsetY:(float)offsety
+                           pixelSpacingX:(float)spacingX
+                           pixelSpacingY:(float)spacingY
+                     highlightIfSelected:(BOOL)highlightIfSelected
+                               thickness:(float)thick
+                      prepareTextualData:(BOOL)prepareTextualData
+                      backingScaleFactor:(float)backingScaleFactor;
+@end
+
 #define CIRCLERESOLUTION 200
 #define ROIVERSION 11
 
@@ -4252,6 +4265,9 @@ void gl_round_box(int mode, float minx, float miny, float maxx, float maxy, floa
         if( type == tPlain)
             anchor = [curView ConvertFromGL2View: NSMakePoint( textureDownRightCornerX - textureWidth/2, textureDownRightCornerY - textureHeight/2)];
         
+	if (curView && [curView isMetal2DActive] && [self _horosMetalDrawTextualDataWithFontHeight:fontHeight moved:moved])
+		return;
+
 		CGLContextObj cgl_ctx = [[NSOpenGLContext currentContext] CGLContextObj];
         if( cgl_ctx == nil)
             return;
@@ -4470,6 +4486,11 @@ void gl_round_box(int mode, float minx, float miny, float maxx, float maxy, floa
 		float screenXUpL,screenYUpL,screenXDr,screenYDr; // for tPlain ROI
 		
 		NSOpenGLContext *currentContext = [NSOpenGLContext currentContext];
+	if (curView && [curView isMetal2DActive] && [self _horosMetalDrawROIWithScaleValue:scaleValue offsetX:offsetx offsetY:offsety pixelSpacingX:spacingX pixelSpacingY:spacingY highlightIfSelected:highlightIfSelected thickness:thick prepareTextualData:prepareTextualData backingScaleFactor:backingScaleFactor]) {
+		[roiLock unlock];
+		return;
+	}
+
 		CGLContextObj cgl_ctx = [currentContext CGLContextObj];
         if( cgl_ctx == nil)
             return;
