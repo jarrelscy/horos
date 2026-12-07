@@ -1,6 +1,6 @@
 #!/bin/sh
 
-export PATH="$PATH:/opt/local/bin:/opt/local/sbin:/opt/homebrew/bin/"
+export PATH="$PATH:/opt/local/bin:/opt/local/sbin:/opt/homebrew/bin/:$HOME/.local/bin"
 
 path="$( cd "$(dirname "${BASH_SOURCE[0]}")" && pwd )/$(basename "${BASH_SOURCE[0]}")"
 # Backport of https://github.com/DCMTK/dcmtk/commit/c29bebcd1

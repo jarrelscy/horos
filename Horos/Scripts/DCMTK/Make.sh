@@ -13,7 +13,7 @@ mkdir -p "${copy_dir}"
 touch "${copy_dir}/.incomplete"
 
 args=()
-export MAKEFLAGS="-j $(sysctl -n hw.ncpu)"
+export MAKEFLAGS="-j ${HOROS_MAKE_JOBS:-$(sysctl -n hw.ncpu)}"
 
 echo "${cmake_dir}"
 cd "$cmake_dir"

@@ -12,7 +12,7 @@ mkdir -p "$install_dir"
 touch "$install_dir/.incomplete"
 
 args=()
-export MAKEFLAGS="-j $(sysctl -n hw.ncpu)"
+export MAKEFLAGS="-j ${HOROS_MAKE_JOBS:-$(sysctl -n hw.ncpu)}"
 
 cd "$cmake_dir"
 make "${args[@]}" install
