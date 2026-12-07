@@ -155,6 +155,7 @@
 - (int) commentsElement4; /**< Returns the commentsGroup default.  The DICOM  element to get get comments from. */
 - (BOOL) containsString: (NSString*) s inArray: (NSArray*) a;
 - (BOOL) containsLocalizerInString: (NSString*) str;
++ (NSString *)secureSRTempDirectory;
 @end
 
 

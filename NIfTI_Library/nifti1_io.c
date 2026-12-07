@@ -1,6 +1,7 @@
 #define _NIFTI1_IO_C_
 
 #include "nifti1_io.h"   /* typedefs, prototypes, macros, etc. */
+#include <limits.h>
 
 /*****===================================================================*****/
 /*****     Sample functions to deal with NIFTI-1 and ANALYZE files       *****/
@@ -3847,7 +3848,9 @@ nifti_image* nifti_convert_nhdr2nim(struct nifti_1_header nhdr,
 
    is_onefile = is_nifti && NIFTI_ONEFILE(nhdr) ;
 
-   if( is_onefile ){
+   if( !isfinite(nhdr.vox_offset) || (double)nhdr.vox_offset < 0.0 || (double)nhdr.vox_offset > (double)INT_MAX ){
+     ioff = is_onefile ? (int) sizeof(nhdr) : 0 ;
+   } else if( is_onefile ){
      ioff = (int)nhdr.vox_offset ;
      if( ioff < (int) sizeof(nhdr) ) ioff = (int) sizeof(nhdr) ;
    } else {
@@ -4879,6 +4882,10 @@ int nifti_image_load( nifti_image *nim )
    }
 
    ntot = nifti_get_volsize(nim);
+   if( ntot == 0 || ntot > (size_t)(2ULL * 1024ULL * 1024ULL * 1024ULL) ){
+      znzclose(fp);
+      return -1;
+   }
 
    /**- if the data pointer is not yet set, get memory space for the image */
 
@@ -6082,18 +6089,27 @@ static char *escapize_string( const char * str )
 char *nifti_image_to_ascii( const nifti_image *nim )
 {
    char *buf , *ebuf ; int nbuf ;
+#define NITA_BUF_SIZE 65534
+#define NITA_APPEND(fmt, ...) do { \
+   if (nbuf < NITA_BUF_SIZE - 1) { \
+      int _w = snprintf(buf + nbuf, (size_t)(NITA_BUF_SIZE - nbuf), (fmt), ##__VA_ARGS__); \
+      if (_w > 0) { \
+         nbuf += (_w < (NITA_BUF_SIZE - 1 - nbuf)) ? _w : (NITA_BUF_SIZE - 1 - nbuf); \
+      } \
+   } \
+} while (0)
 
    if( nim == NULL ) return NULL ;   /* stupid caller */
 
-   buf = (char *)calloc(1,65534); nbuf = 0; /* longer than needed, to be safe */
+   buf = (char *)calloc(1, NITA_BUF_SIZE); nbuf = 0; /* longer than needed, to be safe */
    if( !buf ){
-      fprintf(stderr,"** NITA: failed to alloc %d bytes\n",65534);
+      fprintf(stderr,"** NITA: failed to alloc %d bytes\n", NITA_BUF_SIZE);
       return NULL;
    }
 
-   sprintf( buf , "<nifti_image\n" ) ;   /* XML-ish opener */
+   NITA_APPEND( "<nifti_image\n" ) ;   /* XML-ish opener */
 
-   sprintf( buf+strlen(buf) , "  nifti_type = '%s'\n" ,
+   NITA_APPEND( "  nifti_type = '%s'\n" ,
               (nim->nifti_type == NIFTI_FTYPE_NIFTI1_1) ? "NIFTI-1+"
              :(nim->nifti_type == NIFTI_FTYPE_NIFTI1_2) ? "NIFTI-1"
              :(nim->nifti_type == NIFTI_FTYPE_ASCII   ) ? "NIFTI-1A"
@@ -6107,114 +6123,111 @@ char *nifti_image_to_ascii( const nifti_image *nim )
        - The result is that the NIFTI ASCII-format header is XML-compliant. */
 
    ebuf = escapize_string(nim->fname) ;
-   sprintf( buf+strlen(buf) , "  header_filename = %s\n",ebuf); free(ebuf);
+   if( ebuf ){ NITA_APPEND( "  header_filename = %s\n", ebuf ); free(ebuf); }
 
    ebuf = escapize_string(nim->iname) ;
-   sprintf( buf+strlen(buf) , "  image_filename = %s\n", ebuf); free(ebuf);
+   if( ebuf ){ NITA_APPEND( "  image_filename = %s\n", ebuf ); free(ebuf); }
 
-   sprintf( buf+strlen(buf) , "  image_offset = '%d'\n" , nim->iname_offset );
+   NITA_APPEND( "  image_offset = '%d'\n" , nim->iname_offset );
 
-                       sprintf( buf+strlen(buf), "  ndim = '%d'\n", nim->ndim);
-                       sprintf( buf+strlen(buf), "  nx = '%d'\n",   nim->nx  );
-   if( nim->ndim > 1 ) sprintf( buf+strlen(buf), "  ny = '%d'\n",   nim->ny  );
-   if( nim->ndim > 2 ) sprintf( buf+strlen(buf), "  nz = '%d'\n",   nim->nz  );
-   if( nim->ndim > 3 ) sprintf( buf+strlen(buf), "  nt = '%d'\n",   nim->nt  );
-   if( nim->ndim > 4 ) sprintf( buf+strlen(buf), "  nu = '%d'\n",   nim->nu  );
-   if( nim->ndim > 5 ) sprintf( buf+strlen(buf), "  nv = '%d'\n",   nim->nv  );
-   if( nim->ndim > 6 ) sprintf( buf+strlen(buf), "  nw = '%d'\n",   nim->nw  );
-                       sprintf( buf+strlen(buf), "  dx = '%g'\n",   nim->dx  );
-   if( nim->ndim > 1 ) sprintf( buf+strlen(buf), "  dy = '%g'\n",   nim->dy  );
-   if( nim->ndim > 2 ) sprintf( buf+strlen(buf), "  dz = '%g'\n",   nim->dz  );
-   if( nim->ndim > 3 ) sprintf( buf+strlen(buf), "  dt = '%g'\n",   nim->dt  );
-   if( nim->ndim > 4 ) sprintf( buf+strlen(buf), "  du = '%g'\n",   nim->du  );
-   if( nim->ndim > 5 ) sprintf( buf+strlen(buf), "  dv = '%g'\n",   nim->dv  );
-   if( nim->ndim > 6 ) sprintf( buf+strlen(buf), "  dw = '%g'\n",   nim->dw  );
+                       NITA_APPEND( "  ndim = '%d'\n", nim->ndim);
+                       NITA_APPEND( "  nx = '%d'\n",   nim->nx  );
+   if( nim->ndim > 1 ) NITA_APPEND( "  ny = '%d'\n",   nim->ny  );
+   if( nim->ndim > 2 ) NITA_APPEND( "  nz = '%d'\n",   nim->nz  );
+   if( nim->ndim > 3 ) NITA_APPEND( "  nt = '%d'\n",   nim->nt  );
+   if( nim->ndim > 4 ) NITA_APPEND( "  nu = '%d'\n",   nim->nu  );
+   if( nim->ndim > 5 ) NITA_APPEND( "  nv = '%d'\n",   nim->nv  );
+   if( nim->ndim > 6 ) NITA_APPEND( "  nw = '%d'\n",   nim->nw  );
+                       NITA_APPEND( "  dx = '%g'\n",   nim->dx  );
+   if( nim->ndim > 1 ) NITA_APPEND( "  dy = '%g'\n",   nim->dy  );
+   if( nim->ndim > 2 ) NITA_APPEND( "  dz = '%g'\n",   nim->dz  );
+   if( nim->ndim > 3 ) NITA_APPEND( "  dt = '%g'\n",   nim->dt  );
+   if( nim->ndim > 4 ) NITA_APPEND( "  du = '%g'\n",   nim->du  );
+   if( nim->ndim > 5 ) NITA_APPEND( "  dv = '%g'\n",   nim->dv  );
+   if( nim->ndim > 6 ) NITA_APPEND( "  dw = '%g'\n",   nim->dw  );
 
-   sprintf( buf+strlen(buf) , "  datatype = '%d'\n" , nim->datatype ) ;
-   sprintf( buf+strlen(buf) , "  datatype_name = '%s'\n" ,
+   NITA_APPEND( "  datatype = '%d'\n" , nim->datatype ) ;
+   NITA_APPEND( "  datatype_name = '%s'\n" ,
                               nifti_datatype_string(nim->datatype) ) ;
 
-   sprintf( buf+strlen(buf) , "  nvox = '%u'\n" , (unsigned)nim->nvox ) ;
-   sprintf( buf+strlen(buf) , "  nbyper = '%d'\n" , nim->nbyper ) ;
+   NITA_APPEND( "  nvox = '%u'\n" , (unsigned)nim->nvox ) ;
+   NITA_APPEND( "  nbyper = '%d'\n" , nim->nbyper ) ;
 
-   sprintf( buf+strlen(buf) , "  byteorder = '%s'\n" ,
+   NITA_APPEND( "  byteorder = '%s'\n" ,
             (nim->byteorder==MSB_FIRST) ? "MSB_FIRST" : "LSB_FIRST" ) ;
 
    if( nim->cal_min < nim->cal_max ){
-     sprintf( buf+strlen(buf) , "  cal_min = '%g'\n", nim->cal_min ) ;
-     sprintf( buf+strlen(buf) , "  cal_max = '%g'\n", nim->cal_max ) ;
+     NITA_APPEND( "  cal_min = '%g'\n", nim->cal_min ) ;
+     NITA_APPEND( "  cal_max = '%g'\n", nim->cal_max ) ;
    }
 
    if( nim->scl_slope != 0.0 ){
-     sprintf( buf+strlen(buf) , "  scl_slope = '%g'\n" , nim->scl_slope ) ;
-     sprintf( buf+strlen(buf) , "  scl_inter = '%g'\n" , nim->scl_inter ) ;
+     NITA_APPEND( "  scl_slope = '%g'\n" , nim->scl_slope ) ;
+     NITA_APPEND( "  scl_inter = '%g'\n" , nim->scl_inter ) ;
    }
 
    if( nim->intent_code > 0 ){
-     sprintf( buf+strlen(buf) , "  intent_code = '%d'\n", nim->intent_code ) ;
-     sprintf( buf+strlen(buf) , "  intent_code_name = '%s'\n" ,
+     NITA_APPEND( "  intent_code = '%d'\n", nim->intent_code ) ;
+     NITA_APPEND( "  intent_code_name = '%s'\n" ,
                                 nifti_intent_string(nim->intent_code) ) ;
-     sprintf( buf+strlen(buf) , "  intent_p1 = '%g'\n" , nim->intent_p1 ) ;
-     sprintf( buf+strlen(buf) , "  intent_p2 = '%g'\n" , nim->intent_p2 ) ;
-     sprintf( buf+strlen(buf) , "  intent_p3 = '%g'\n" , nim->intent_p3 ) ;
+     NITA_APPEND( "  intent_p1 = '%g'\n" , nim->intent_p1 ) ;
+     NITA_APPEND( "  intent_p2 = '%g'\n" , nim->intent_p2 ) ;
+     NITA_APPEND( "  intent_p3 = '%g'\n" , nim->intent_p3 ) ;
 
      if( nim->intent_name[0] != '\0' ){
        ebuf = escapize_string(nim->intent_name) ;
-       sprintf( buf+strlen(buf) , "  intent_name = %s\n",ebuf) ;
-       free(ebuf) ;
+       if( ebuf ){ NITA_APPEND( "  intent_name = %s\n", ebuf ) ; free(ebuf) ; }
      }
    }
 
    if( nim->toffset != 0.0 )
-     sprintf( buf+strlen(buf) , "  toffset = '%g'\n",nim->toffset ) ;
+     NITA_APPEND( "  toffset = '%g'\n",nim->toffset ) ;
 
    if( nim->xyz_units > 0 )
-     sprintf( buf+strlen(buf) ,
+     NITA_APPEND(
               "  xyz_units = '%d'\n"
               "  xyz_units_name = '%s'\n" ,
               nim->xyz_units , nifti_units_string(nim->xyz_units) ) ;
 
    if( nim->time_units > 0 )
-     sprintf( buf+strlen(buf) ,
+     NITA_APPEND(
               "  time_units = '%d'\n"
               "  time_units_name = '%s'\n" ,
               nim->time_units , nifti_units_string(nim->time_units) ) ;
 
    if( nim->freq_dim > 0 )
-     sprintf( buf+strlen(buf) , "  freq_dim = '%d'\n",nim->freq_dim ) ;
+     NITA_APPEND( "  freq_dim = '%d'\n",nim->freq_dim ) ;
    if( nim->phase_dim > 0 )
-     sprintf( buf+strlen(buf) , "  phase_dim = '%d'\n",nim->phase_dim ) ;
+     NITA_APPEND( "  phase_dim = '%d'\n",nim->phase_dim ) ;
    if( nim->slice_dim > 0 )
-     sprintf( buf+strlen(buf) , "  slice_dim = '%d'\n",nim->slice_dim ) ;
+     NITA_APPEND( "  slice_dim = '%d'\n",nim->slice_dim ) ;
    if( nim->slice_code > 0 )
-     sprintf( buf+strlen(buf) ,
+     NITA_APPEND(
               "  slice_code = '%d'\n"
               "  slice_code_name = '%s'\n" ,
               nim->slice_code , nifti_slice_string(nim->slice_code) ) ;
    if( nim->slice_start >= 0 && nim->slice_end > nim->slice_start )
-     sprintf( buf+strlen(buf) ,
+     NITA_APPEND(
               "  slice_start = '%d'\n"
               "  slice_end = '%d'\n"  , nim->slice_start , nim->slice_end ) ;
    if( nim->slice_duration != 0.0 )
-     sprintf( buf+strlen(buf) , "  slice_duration = '%g'\n",
+     NITA_APPEND( "  slice_duration = '%g'\n",
               nim->slice_duration ) ;
 
    if( nim->descrip[0] != '\0' ){
      ebuf = escapize_string(nim->descrip) ;
-     sprintf( buf+strlen(buf) , "  descrip = %s\n",ebuf) ;
-     free(ebuf) ;
+     if( ebuf ){ NITA_APPEND( "  descrip = %s\n", ebuf ) ; free(ebuf) ; }
    }
 
    if( nim->aux_file[0] != '\0' ){
      ebuf = escapize_string(nim->aux_file) ;
-     sprintf( buf+strlen(buf) , "  aux_file = %s\n",ebuf) ;
-     free(ebuf) ;
+     if( ebuf ){ NITA_APPEND( "  aux_file = %s\n", ebuf ) ; free(ebuf) ; }
    }
 
    if( nim->qform_code > 0 ){
      int i,j,k ;
 
-     sprintf( buf+strlen(buf) ,
+     NITA_APPEND(
               "  qform_code = '%d'\n"
               "  qform_code_name = '%s'\n"
      "  qto_xyz_matrix = '%g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g'\n" ,
@@ -6228,7 +6241,7 @@ char *nifti_image_to_ascii( const nifti_image *nim )
          nim->qto_xyz.m[3][0] , nim->qto_xyz.m[3][1] ,
          nim->qto_xyz.m[3][2] , nim->qto_xyz.m[3][3]  ) ;
 
-     sprintf( buf+strlen(buf) ,
+     NITA_APPEND(
      "  qto_ijk_matrix = '%g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g'\n" ,
          nim->qto_ijk.m[0][0] , nim->qto_ijk.m[0][1] ,
          nim->qto_ijk.m[0][2] , nim->qto_ijk.m[0][3] ,
@@ -6239,7 +6252,7 @@ char *nifti_image_to_ascii( const nifti_image *nim )
          nim->qto_ijk.m[3][0] , nim->qto_ijk.m[3][1] ,
          nim->qto_ijk.m[3][2] , nim->qto_ijk.m[3][3]  ) ;
 
-     sprintf( buf+strlen(buf) ,
+     NITA_APPEND(
               "  quatern_b = '%g'\n"
               "  quatern_c = '%g'\n"
               "  quatern_d = '%g'\n"
@@ -6252,7 +6265,7 @@ char *nifti_image_to_ascii( const nifti_image *nim )
 
      nifti_mat44_to_orientation( nim->qto_xyz , &i,&j,&k ) ;
      if( i > 0 && j > 0 && k > 0 )
-       sprintf( buf+strlen(buf) ,
+       NITA_APPEND(
                 "  qform_i_orientation = '%s'\n"
                 "  qform_j_orientation = '%s'\n"
                 "  qform_k_orientation = '%s'\n" ,
@@ -6264,7 +6277,7 @@ char *nifti_image_to_ascii( const nifti_image *nim )
    if( nim->sform_code > 0 ){
      int i,j,k ;
 
-     sprintf( buf+strlen(buf) ,
+     NITA_APPEND(
               "  sform_code = '%d'\n"
               "  sform_code_name = '%s'\n"
      "  sto_xyz_matrix = '%g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g'\n" ,
@@ -6278,7 +6291,7 @@ char *nifti_image_to_ascii( const nifti_image *nim )
          nim->sto_xyz.m[3][0] , nim->sto_xyz.m[3][1] ,
          nim->sto_xyz.m[3][2] , nim->sto_xyz.m[3][3]  ) ;
 
-     sprintf( buf+strlen(buf) ,
+     NITA_APPEND(
      "  sto_ijk matrix = '%g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g'\n" ,
          nim->sto_ijk.m[0][0] , nim->sto_ijk.m[0][1] ,
          nim->sto_ijk.m[0][2] , nim->sto_ijk.m[0][3] ,
@@ -6291,7 +6304,7 @@ char *nifti_image_to_ascii( const nifti_image *nim )
 
      nifti_mat44_to_orientation( nim->sto_xyz , &i,&j,&k ) ;
      if( i > 0 && j > 0 && k > 0 )
-       sprintf( buf+strlen(buf) ,
+       NITA_APPEND(
                 "  sform_i_orientation = '%s'\n"
                 "  sform_j_orientation = '%s'\n"
                 "  sform_k_orientation = '%s'\n" ,
@@ -6300,9 +6313,12 @@ char *nifti_image_to_ascii( const nifti_image *nim )
                 nifti_orientation_string(k)  ) ;
    }
 
-   sprintf( buf+strlen(buf) , "  num_ext = '%d'\n", nim->num_ext ) ;
+   NITA_APPEND( "  num_ext = '%d'\n", nim->num_ext ) ;
 
-   sprintf( buf+strlen(buf) , "/>\n" ) ;   /* XML-ish closer */
+   NITA_APPEND( "/>\n" ) ;   /* XML-ish closer */
+
+#undef NITA_APPEND
+#undef NITA_BUF_SIZE
 
    nbuf = (int)strlen(buf) ;
    buf  = (char *)realloc((void *)buf, nbuf+1); /* cut back to proper length */

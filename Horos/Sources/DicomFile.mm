@@ -698,20 +698,18 @@ char* replaceBadCharacter (char* str, NSStringEncoding encoding)
        [extension isEqualToString:@"nii"])
     {
         NIfTI = (nifti_1_header *) nifti_read_header([file UTF8String], nil, 0);
-        
-        if( (NIfTI->magic[0] != 'n')                           ||
-           (NIfTI->magic[1] != 'i' && NIfTI->magic[1] != '+')   ||
-           (NIfTI->magic[2] != '1')                           ||
-           (NIfTI->magic[3] != '\0'))
+        if (NIfTI != NULL)
         {
-            success = NO;
+            if ((NIfTI->magic[0] == 'n') &&
+                (NIfTI->magic[1] == 'i' || NIfTI->magic[1] == '+') &&
+                (NIfTI->magic[2] == '1') &&
+                (NIfTI->magic[3] == '\0'))
+            {
+                success = YES;
+            }
+            free(NIfTI);
+            NIfTI = NULL;
         }
-        else
-        {
-            success = YES;
-        }
-        
-        NIfTI = nil;
     }
     return success;
 }
@@ -1501,11 +1499,21 @@ char* replaceBadCharacter (char* str, NSStringEncoding encoding)
             //////////////////////////////////////////////////////////////////////////////////////
             
             FILE *fp = fopen([ filePath UTF8String], "r");
+            if (fp == NULL)
+            {
+                return -1;
+            }
+            off_t fileSize = 0;
+            if (fseeko(fp, 0, SEEK_END) != 0 || (fileSize = ftello(fp)) < 16)
+            {
+                fclose(fp);
+                return -1;
+            }
             int it = 0;
             int nextoff=0;
             int counter=0;
             int pos=8, k;
-            short shortval;
+            short shortval = 0;
             
             int	LENGTH1 = 0, TIF_BITSPERSAMPLE_CHANNEL1 = 0, TIF_BITSPERSAMPLE_CHANNEL2 = 0, TIF_BITSPERSAMPLE_CHANNEL3 = 0;
             int	TIF_COMPRESSION = 0, TIF_PHOTOMETRICINTERPRETATION = 0, LENGTH2 = 0, TIF_STRIPOFFSETS = 0, TIF_SAMPLESPERPIXEL = 0, TIF_STRIPBYTECOUNTS = 0;
@@ -1514,14 +1522,15 @@ char* replaceBadCharacter (char* str, NSStringEncoding encoding)
             
             do
             {
-                fseek(fp, 8, SEEK_SET);
-                fread(&shortval, 2, 1, fp);
+                if (fseeko(fp, 8, SEEK_SET) != 0 || fread(&shortval, 2, 1, fp) != 1) break;
                 it = EndianU16_LtoN( shortval);
+                if (it < 0 || it > 4096) it = 0;
                 for( k=0 ; k<it ; k++)
                 {
                     unsigned char   tags2[ 12];
-                    fseek(fp, pos+2+12*k, SEEK_SET);
-                    fread( &tags2, 12, 1, fp);
+                    off_t tagOff = (off_t)pos + 2 + 12LL * (off_t)k;
+                    if (tagOff < 0 || tagOff + 12 > fileSize || fseeko(fp, tagOff, SEEK_SET) != 0 || fread(&tags2, 12, 1, fp) != 1)
+                        break;
                     
                     {
                         int TAGTYPE = 0;
@@ -1574,36 +1583,37 @@ char* replaceBadCharacter (char* str, NSStringEncoding encoding)
                     }
                 }
                 
-                fseek(fp, TIF_STRIPOFFSETS, SEEK_SET);
+                if (TIF_STRIPOFFSETS >= 0 && (off_t)TIF_STRIPOFFSETS + 12 <= fileSize &&
+                    fseeko(fp, (off_t)TIF_STRIPOFFSETS, SEEK_SET) == 0)
+                {
+                    if (fread( &TIF_STRIPOFFSETS1, 4, 1, fp) == 1) TIF_STRIPOFFSETS1 = EndianU32_LtoN( TIF_STRIPOFFSETS1);
+                    if (fread( &TIF_STRIPOFFSETS2, 4, 1, fp) == 1) TIF_STRIPOFFSETS2 = EndianU32_LtoN( TIF_STRIPOFFSETS2);
+                    if (fread( &TIF_STRIPOFFSETS3, 4, 1, fp) == 1) TIF_STRIPOFFSETS3 = EndianU32_LtoN( TIF_STRIPOFFSETS3);
+                }
                 
-                fread( &TIF_STRIPOFFSETS1, 4, 1, fp);   TIF_STRIPOFFSETS1 = EndianU32_LtoN( TIF_STRIPOFFSETS1);
-                fread( &TIF_STRIPOFFSETS2, 4, 1, fp);   TIF_STRIPOFFSETS2 = EndianU32_LtoN( TIF_STRIPOFFSETS2);
-                fread( &TIF_STRIPOFFSETS3, 4, 1, fp);   TIF_STRIPOFFSETS3 = EndianU32_LtoN( TIF_STRIPOFFSETS3);
-                
-                fseek(fp, (int)pos + 2 + 12 * (int)it, SEEK_SET);
-                fread( &nextoff, 4, 1, fp);
-                pos = EndianU32_LtoN( nextoff);
+                off_t nextOffPos = (off_t)pos + 2 + 12LL * (off_t)it;
+                if (nextOffPos >= 0 && nextOffPos + 4 <= fileSize &&
+                    fseeko(fp, nextOffPos, SEEK_SET) == 0 && fread( &nextoff, 4, 1, fp) == 1)
+                {
+                    pos = EndianU32_LtoN( nextoff);
+                }
                 counter++;
-                //	if (LENGTH2==1) STRIPOFF.add( new Long( lsm_fi.TIF_STRIPOFFSETS ));
-                //	else
-                //		STRIPOFF.add( new Long( lsm_fi.TIF_STRIPOFFSETS1 ));
-                
-                //	IMAGETYPE.add( new Long( lsm_fi.TIF_NEWSUBFILETYPE));
                 
             } while( 0);	//while (nextoff!=0);
             
             /* Searches for the number of tags in the first image directory */
-            int iterator1;
-            fseek(fp, 8, SEEK_SET);
-            fread(&shortval, 2, 1, fp);
-            iterator1 = EndianU16_LtoN( shortval);
+            int iterator1 = 0;
+            if (fseeko(fp, 8, SEEK_SET) == 0 && fread(&shortval, 2, 1, fp) == 1)
+                iterator1 = EndianU16_LtoN( shortval);
+            if (iterator1 < 0 || iterator1 > 4096) iterator1 = 0;
             
             /* Analyses each tag found */
             for ( k=0 ; k<iterator1 ; k++)
             {
                 unsigned char   TAG1[ 12];
-                fseek(fp, 10+12*k, SEEK_SET);
-                fread( &TAG1, 12, 1, fp);
+                off_t tag1Off = 10 + 12LL * (off_t)k;
+                if (tag1Off < 0 || tag1Off + 12 > fileSize || fseeko(fp, tag1Off, SEEK_SET) != 0 || fread( &TAG1, 12, 1, fp) != 1)
+                    break;
                 
                 {
                     int TAGTYPE = 0;
@@ -2033,14 +2043,33 @@ char* replaceBadCharacter (char* str, NSStringEncoding encoding)
 }
 #endif
 
++ (NSString *)secureSRTempDirectory
+{
+    static NSString *srTempDir = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSString *tmpl = [NSTemporaryDirectory() stringByAppendingPathComponent:@"horos_dicomsr_XXXXXX"];
+        char buf[PATH_MAX];
+        if (strlcpy(buf, [tmpl fileSystemRepresentation], sizeof(buf)) < sizeof(buf)) {
+            char *created = mkdtemp(buf);
+            if (created != NULL) {
+                srTempDir = [[[NSFileManager defaultManager] stringWithFileSystemRepresentation:created length:strlen(created)] retain];
+            }
+        }
+    });
+    return srTempDir;
+}
+
 - (NSPDFImageRep*) PDFImageRep
 {
 #ifdef OSIRIX_VIEWER
 #ifndef OSIRIX_LIGHT
     
-    [[NSFileManager defaultManager] confirmDirectoryAtPath:@"/tmp/dicomsr_osirix/"];
+    NSString *srTempDir = [DicomFile secureSRTempDirectory];
+    if (srTempDir == nil)
+        return nil;
     
-    NSString *htmlpath = [[@"/tmp/dicomsr_osirix/" stringByAppendingPathComponent: [filePath lastPathComponent]] stringByAppendingPathExtension: @"xml"];
+    NSString *htmlpath = [[srTempDir stringByAppendingPathComponent: [filePath lastPathComponent]] stringByAppendingPathExtension: @"xml"];
     
     if( [[NSFileManager defaultManager] fileExistsAtPath: htmlpath] == NO)
     {

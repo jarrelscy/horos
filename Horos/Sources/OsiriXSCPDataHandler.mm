@@ -1001,14 +1001,14 @@ extern BOOL forkedProcess;
                     {
                         int numberInstances = [[fetchedObject valueForKey:@"rawNoFiles"] intValue];
                         char value[10];
-                        sprintf(value, "%d", numberInstances);
+                        snprintf(value, sizeof(value), "%d", numberInstances);
                         dataset->putAndInsertString(DCM_NumberOfStudyRelatedInstances, value);
                     }
                     else if( key == DCM_NumberOfStudyRelatedSeries && [fetchedObject valueForKey:@"series"])
                     {
                         int numberInstances = [[fetchedObject valueForKey:@"series"] count];
                         char value[10];
-                        sprintf(value, "%d", numberInstances);
+                        snprintf(value, sizeof(value), "%d", numberInstances);
                         dataset->putAndInsertString(DCM_NumberOfStudyRelatedSeries, value);
                     }
                     else dataset->insertEmptyElement( key, OFTrue);
@@ -1098,7 +1098,7 @@ extern BOOL forkedProcess;
                     {
                         int numberInstances = [[fetchedObject valueForKey:@"rawNoFiles"] intValue];
                         char value[ 20];
-                        sprintf( value, "%d", numberInstances);
+                        snprintf( value, sizeof(value), "%d", numberInstances);
                         dataset->putAndInsertString(DCM_NumberOfSeriesRelatedInstances, value);
                     }
                     
@@ -1209,7 +1209,7 @@ extern BOOL forkedProcess;
                     {
                         int numberInstances = [[fetchedObject valueForKeyPath:@"study.rawNoFiles"] intValue];
                         char value[10];
-                        sprintf(value, "%d", numberInstances);
+                        snprintf(value, sizeof(value), "%d", numberInstances);
                         dataset->putAndInsertString(DCM_NumberOfStudyRelatedInstances, value);
                     }
                     else if( key == DCM_NumberOfStudyRelatedSeries)
@@ -1218,7 +1218,7 @@ extern BOOL forkedProcess;
                         
                         int numberInstances = [[study valueForKeyPath:@"series"] count];
                         char value[10];
-                        sprintf(value, "%d", numberInstances);
+                        snprintf(value, sizeof(value), "%d", numberInstances);
                         dataset->putAndInsertString(DCM_NumberOfStudyRelatedSeries, value);
                     }
                     
@@ -1352,7 +1352,7 @@ extern BOOL forkedProcess;
                     {
                         int numberInstances = [[fetchedObject valueForKeyPath:@"series.rawNoFiles"] intValue];
                         char value[ 20];
-                        sprintf( value, "%d", numberInstances);
+                        snprintf( value, sizeof(value), "%d", numberInstances);
                         dataset->putAndInsertString(DCM_NumberOfSeriesRelatedInstances, value);
                     }
                     
@@ -1457,7 +1457,7 @@ extern BOOL forkedProcess;
                     {
                         int numberInstances = [[fetchedObject valueForKeyPath:@"series.study.rawNoFiles"] intValue];
                         char value[10];
-                        sprintf(value, "%d", numberInstances);
+                        snprintf(value, sizeof(value), "%d", numberInstances);
                         dataset->putAndInsertString(DCM_NumberOfStudyRelatedInstances, value);
                     }
                     else if( key == DCM_NumberOfStudyRelatedSeries)
@@ -1466,7 +1466,7 @@ extern BOOL forkedProcess;
                         
                         int numberInstances = [[study valueForKeyPath:@"series"] count];
                         char value[10];
-                        sprintf(value, "%d", numberInstances);
+                        snprintf(value, sizeof(value), "%d", numberInstances);
                         dataset->putAndInsertString(DCM_NumberOfStudyRelatedSeries, value);
                     }
                     
@@ -1855,7 +1855,7 @@ extern BOOL forkedProcess;
             // See DcmQueryRetrieveSCP::unlockFile dcmqrsrv.mm
             BOOL fileExist = YES;
             char dir[ 1024];
-            sprintf( dir, "%s-%d", "/tmp/lock_process", getpid());
+            snprintf( dir, sizeof(dir), "%s-%d", "/tmp/lock_process", (int)getpid());
             
             int inc = 0;
             do
@@ -1944,7 +1944,9 @@ extern BOOL forkedProcess;
     if( moveArray == nil)
         return EC_IllegalParameter;
     
-    strcpy(imageFileName, [[moveArray objectAtIndex: moveArrayEnumerator] UTF8String]);
+    const char *u = [[moveArray objectAtIndex: moveArrayEnumerator] UTF8String];
+    if (u == NULL) return EC_IllegalParameter;
+    strlcpy(imageFileName, u, MAXPATHLEN + 1);
     
 	moveArrayEnumerator++;
 	

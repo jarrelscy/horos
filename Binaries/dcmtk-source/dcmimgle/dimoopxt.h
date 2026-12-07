@@ -300,7 +300,7 @@ class DiMonoOutputPixelTemplate
                                    const unsigned int ocnt)
     {
         int result = 0;
-        if ((sizeof(T1) <= 2) && (Count > 3 * ocnt))                          // optimization criteria
+        if ((ocnt > 0) && (ocnt <= 65536) && (sizeof(T1) <= 2) && (Count > 3 * ocnt)) // optimization criteria
         {                                                                     // use LUT for optimization
             lut = new T3[ocnt];
             if (lut != NULL)
@@ -476,10 +476,16 @@ class DiMonoOutputPixelTemplate
                                     *(q++) = OFstatic_cast(T3, OFstatic_cast(double, low) + OFstatic_cast(double, plut->getValue(value2)) * gradient2);
                                 }
                             }
-                            const T3 *lut0 = lut - OFstatic_cast(T2, inter->getAbsMinimum());  // points to 'zero' entry
+                            const double dmin = inter->getAbsMinimum();
                             q = Data;
                             for (i = Count; i != 0; --i)                                  // apply LUT
-                                *(q++) = *(lut0 + (*(p++)));
+                            {
+                                const double diff = OFstatic_cast(double, *(p++)) - dmin;
+                                const unsigned int idx = (diff <= 0.0) ? 0
+                                    : (diff >= OFstatic_cast(double, ocnt - 1)) ? (ocnt - 1)
+                                    : OFstatic_cast(unsigned int, diff);
+                                *(q++) = lut[idx];
+                            }
                         }
                         if (lut == NULL)                                                  // use "normal" transformation
                         {
@@ -572,10 +578,16 @@ class DiMonoOutputPixelTemplate
                                         *(q++) = OFstatic_cast(T3, OFstatic_cast(double, low) + OFstatic_cast(double, vlut->getValue(value)) * gradient);
                                 }
                             }
-                            const T3 *lut0 = lut - OFstatic_cast(T2, inter->getAbsMinimum());   // points to 'zero' entry
+                            const double dmin = inter->getAbsMinimum();
                             q = Data;
                             for (i = Count; i != 0; --i)                                  // apply LUT
-                                *(q++) = *(lut0 + (*(p++)));
+                            {
+                                const double diff = OFstatic_cast(double, *(p++)) - dmin;
+                                const unsigned int idx = (diff <= 0.0) ? 0
+                                    : (diff >= OFstatic_cast(double, ocnt - 1)) ? (ocnt - 1)
+                                    : OFstatic_cast(unsigned int, diff);
+                                *(q++) = lut[idx];
+                            }
                         }
                         if (lut == NULL)                                                  // use "normal" transformation
                         {
@@ -706,13 +718,20 @@ class DiMonoOutputPixelTemplate
                                 *(q++) = OFstatic_cast(T3, OFstatic_cast(double, low) + OFstatic_cast(double, plut->getValue(value)) * gradient2);
                             }
                         }
-                        const T3 *lut0 = lut - OFstatic_cast(T2, inter->getAbsMinimum());  // points to 'zero' entry
+                        const double dmin = inter->getAbsMinimum();
                         q = Data;
                         for (i = Count; i != 0; --i)                                  // apply LUT
-                            *(q++) = *(lut0 + (*(p++)));
+                        {
+                            const double diff = OFstatic_cast(double, *(p++)) - dmin;
+                            const unsigned int idx = (diff <= 0.0) ? 0
+                                : (diff >= OFstatic_cast(double, ocnt - 1)) ? (ocnt - 1)
+                                : OFstatic_cast(unsigned int, diff);
+                            *(q++) = lut[idx];
+                        }
                     }
                     if (lut == NULL)                                                  // use "normal" transformation
                     {
+                        const double absrange = (absmax > absmin) ? (absmax - absmin) : 0.0;
                         if (dlut != NULL)                                             // perform display transformation
                         {
                             if (low > high)                                           // inverse
@@ -720,20 +739,29 @@ class DiMonoOutputPixelTemplate
                                 const Uint16 maxvalue = OFstatic_cast(Uint16, plut->getAbsMaxRange() - 1);
                                 for (i = Count; i != 0; --i)
                                 {
-                                    value = OFstatic_cast(Uint32, (OFstatic_cast(double, *(p++)) - absmin) * gradient1);
+                                    double delta = OFstatic_cast(double, *(p++)) - absmin;
+                                    if (delta < 0.0) delta = 0.0;
+                                    else if (delta > absrange) delta = absrange;
+                                    value = OFstatic_cast(Uint32, delta * gradient1);
                                     *(q++) = OFstatic_cast(T3, dlut->getValue(OFstatic_cast(Uint16, maxvalue - plut->getValue(value))));
                                 }
                             } else {                                                  // normal
                                 for (i = Count; i != 0; --i)
                                 {
-                                    value = OFstatic_cast(Uint32, (OFstatic_cast(double, *(p++)) - absmin) * gradient1);
+                                    double delta = OFstatic_cast(double, *(p++)) - absmin;
+                                    if (delta < 0.0) delta = 0.0;
+                                    else if (delta > absrange) delta = absrange;
+                                    value = OFstatic_cast(Uint32, delta * gradient1);
                                     *(q++) = OFstatic_cast(T3, dlut->getValue(plut->getValue(value)));
                                 }
                             }
                         } else {                                                      // don't use display: invalid or absent
                             for (i = Count; i != 0; --i)
                             {
-                                value = OFstatic_cast(Uint32, (OFstatic_cast(double, *(p++)) - absmin) * gradient1);
+                                double delta = OFstatic_cast(double, *(p++)) - absmin;
+                                if (delta < 0.0) delta = 0.0;
+                                else if (delta > absrange) delta = absrange;
+                                value = OFstatic_cast(Uint32, delta * gradient1);
                                 *(q++) = OFstatic_cast(T3, OFstatic_cast(double, low) + OFstatic_cast(double, plut->getValue(value)) * gradient2);
                             }
                         }
@@ -758,26 +786,52 @@ class DiMonoOutputPixelTemplate
                             for (i = 0; i < ocnt; ++i)                                // calculating LUT entries
                                 *(q++) = OFstatic_cast(T3, OFstatic_cast(double, low) + OFstatic_cast(double, i) * gradient);
                         }
-                        const T3 *lut0 = lut - OFstatic_cast(T2, inter->getAbsMinimum());  // points to 'zero' entry
+                        const double dmin = inter->getAbsMinimum();
                         q = Data;
                         for (i = Count; i != 0; --i)                                  // apply LUT
-                            *(q++) = *(lut0 + (*(p++)));
+                        {
+                            const double diff = OFstatic_cast(double, *(p++)) - dmin;
+                            const unsigned int idx = (diff <= 0.0) ? 0
+                                : (diff >= OFstatic_cast(double, ocnt - 1)) ? (ocnt - 1)
+                                : OFstatic_cast(unsigned int, diff);
+                            *(q++) = lut[idx];
+                        }
                     }
                     if (lut == NULL)                                                  // use "normal" transformation
                     {
+                        const double absrange = (absmax > absmin) ? (absmax - absmin) : 0.0;
                         if (dlut != NULL)                                             // perform display transformation
                         {
                             if (low > high)                                           // inverse
                             {
                                 for (i = Count; i != 0; --i)
-                                    *(q++) = OFstatic_cast(T3, dlut->getValue(OFstatic_cast(Uint16, absmax - (OFstatic_cast(double, *(p++)) - absmin))));
+                                {
+                                    double delta = OFstatic_cast(double, *(p++)) - absmin;
+                                    if (delta < 0.0) delta = 0.0;
+                                    else if (delta > absrange) delta = absrange;
+                                    double inv = absmax - delta;
+                                    if (inv < 0.0) inv = 0.0;
+                                    else if (inv > 65535.0) inv = 65535.0;
+                                    *(q++) = OFstatic_cast(T3, dlut->getValue(OFstatic_cast(Uint16, inv)));
+                                }
                             } else {                                                  // normal
                                 for (i = Count; i != 0; --i)
-                                    *(q++) = OFstatic_cast(T3, dlut->getValue(OFstatic_cast(Uint16, OFstatic_cast(double, *(p++)) - absmin)));
+                                {
+                                    double delta = OFstatic_cast(double, *(p++)) - absmin;
+                                    if (delta < 0.0) delta = 0.0;
+                                    else if (delta > absrange) delta = absrange;
+                                    if (delta > 65535.0) delta = 65535.0;
+                                    *(q++) = OFstatic_cast(T3, dlut->getValue(OFstatic_cast(Uint16, delta)));
+                                }
                             }
                         } else {                                                      // don't use display: invalid or absent
                             for (i = Count; i != 0; --i)
-                                *(q++) = OFstatic_cast(T3, OFstatic_cast(double, low) + (OFstatic_cast(double, *(p++)) - absmin) * gradient);
+                            {
+                                double delta = OFstatic_cast(double, *(p++)) - absmin;
+                                if (delta < 0.0) delta = 0.0;
+                                else if (delta > absrange) delta = absrange;
+                                *(q++) = OFstatic_cast(T3, OFstatic_cast(double, low) + delta * gradient);
+                            }
                         }
                     }
                 }
@@ -883,10 +937,16 @@ class DiMonoOutputPixelTemplate
                                 *(q++) = OFstatic_cast(T3, OFstatic_cast(double, low) + OFstatic_cast(double, plut->getValue(value2)) * gradient2);
                             }
                         }
-                        const T3 *lut0 = lut - OFstatic_cast(T2, absmin);             // points to 'zero' entry
+                        const double dmin = absmin;
                         q = Data;
-						for (i = Count; i != 0; --i)                                  // apply LUT
-                            *(q++) = *(lut0 + (*(p++)));
+                        for (i = Count; i != 0; --i)                                  // apply LUT
+                        {
+                            const double diff = OFstatic_cast(double, *(p++)) - dmin;
+                            const unsigned int idx = (diff <= 0.0) ? 0
+                                : (diff >= OFstatic_cast(double, ocnt - 1)) ? (ocnt - 1)
+                                : OFstatic_cast(unsigned int, diff);
+                            *(q++) = lut[idx];
+                        }
                     }
                     if (lut == NULL)                                                  // use "normal" transformation
                     {
@@ -954,10 +1014,16 @@ class DiMonoOutputPixelTemplate
                                     *(q++) = OFstatic_cast(T3, offset + value * gradient);   // gray value
                             }
                         }
-                        const T3 *lut0 = lut - OFstatic_cast(T2, absmin);             // points to 'zero' entry
+                        const double dmin = absmin;
                         q = Data;
                         for (i = Count; i != 0; --i)                                  // apply LUT
-                            *(q++) = *(lut0 + (*(p++)));
+                        {
+                            const double diff = OFstatic_cast(double, *(p++)) - dmin;
+                            const unsigned int idx = (diff <= 0.0) ? 0
+                                : (diff >= OFstatic_cast(double, ocnt - 1)) ? (ocnt - 1)
+                                : OFstatic_cast(unsigned int, diff);
+                            *(q++) = lut[idx];
+                        }
                     }
                     if (lut == NULL)                                                  // use "normal" transformation
                     {

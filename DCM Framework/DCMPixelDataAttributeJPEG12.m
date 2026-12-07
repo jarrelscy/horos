@@ -115,6 +115,7 @@ typedef struct {
   NSData *data;		/* source data */
   JOCTET * buffer;		/* start of buffer */
   BOOL start_of_data;	/* have we gotten any data yet? */
+  int eof_count;		/* guard against infinite EOF loops */
   long currentPosition;
 } data12_source_mgr;
 
@@ -148,6 +149,7 @@ init_source (j_decompress_ptr cinfo)
    * This is correct behavior for reading a series of images from one source.
    */
   src->start_of_data = YES;
+  src->eof_count = 0;
 }
 
 
@@ -196,6 +198,8 @@ fill_input_buffer (j_decompress_ptr cinfo)
   if (nbytes <= 0) {
 	if (src->start_of_data)	/* Treat empty input file as fatal error */
 	  ERREXIT(cinfo, JERR_INPUT_EMPTY);
+	if (++src->eof_count > 2)
+	  ERREXIT(cinfo, JERR_INPUT_EOF);
 	WARNMS(cinfo, JWRN_JPEG_EOF);
 	/* Insert a fake EOI marker */
 	src->buffer[0] = (JOCTET) 0xFF;
@@ -418,81 +422,103 @@ jpeg12_NSData_dest (j_compress_ptr cinfo, NSMutableData *aData)
 
 
 
+#include <setjmp.h>
+
+struct dcm_jpeg12_error_mgr {
+    struct jpeg_error_mgr pub;
+    jmp_buf setjmp_buffer;
+};
+
+static void dcm_jpeg12_error_exit(j_common_ptr cinfo)
+{
+    struct dcm_jpeg12_error_mgr *myerr = (struct dcm_jpeg12_error_mgr *)cinfo->err;
+    char buffer[JMSG_LENGTH_MAX];
+    (*cinfo->err->format_message)(cinfo, buffer);
+    if (DCMDEBUG) NSLog(@"DCM JPEG12 decode error: %s", buffer);
+    longjmp(myerr->setjmp_buffer, 1);
+}
+
 @implementation DCMPixelDataAttribute (DCMPixelDataAttributeJPEG12)
 
 - (NSData *)convertJPEG12ToHost:(NSData *)jpegData{
+	if (jpegData == nil || [jpegData length] == 0)
+		return nil;
 
-	struct jpeg_error_mgr			theJErr;		 /* the JPEG error manager var */
+	struct dcm_jpeg12_error_mgr		theJErr;		 /* the JPEG error manager var */
 	struct jpeg_decompress_struct	theCInfo;
-	unsigned long				 theLimit;
-	int								theRowStride;	 	/* physical row width in output buffer */
 	unsigned short					*theWrkCh16P; 		/* ptr to the image 16 bits */
-	unsigned short					*theBuffer16P;
-	NSMutableData					*rawData = nil ;
-	//initialize jpeg decompressor
-	
-//	if (DCMDEBUG)
-//		NSLog(@"decompress JPEG 12 frame length: %d", [jpegData length]);
-	
-	theCInfo.err = jpeg_std_error (&theJErr);
-	jpeg_create_decompress (&theCInfo);
-	
+	NSMutableData * volatile		rawData = nil;
 
-	
+	memset(&theCInfo, 0, sizeof(theCInfo));
+	theCInfo.err = jpeg_std_error(&theJErr.pub);
+	theJErr.pub.error_exit = dcm_jpeg12_error_exit;
+	if (setjmp(theJErr.setjmp_buffer)) {
+		jpeg_destroy_decompress(&theCInfo);
+		return nil;
+	}
+
+	jpeg_create_decompress (&theCInfo);
 	jpeg12_nsdata_src (&theCInfo, jpegData);
-	jpeg_read_header (&theCInfo, TRUE);
+	if (jpeg_read_header (&theCInfo, TRUE) != JPEG_HEADER_OK) {
+		jpeg_destroy_decompress(&theCInfo);
+		return nil;
+	}
 
 	if (_samplesPerPixel == 1)
 		theCInfo.out_color_space = JCS_GRAYSCALE;
 
 	if (_samplesPerPixel == 3)
 		theCInfo.out_color_space = JCS_RGB;
-	//start decompress	
-	 (void) jpeg_start_decompress (&theCInfo);
-	 
-	/* JSAMPLEs per row in output buffer */
-	theRowStride = theCInfo.output_width * theCInfo.output_components * 2;
-	/*
-		multiply be number of bytes
-		should be 2 if we are here
-	*/
 
-    theBuffer16P = (unsigned short *) malloc ((unsigned long) theRowStride);
-	rawData = [NSMutableData dataWithLength:2 * _rows * _columns * _samplesPerPixel];
-    theWrkCh16P = [rawData mutableBytes];
-	
+	if (!jpeg_start_decompress (&theCInfo)) {
+		jpeg_destroy_decompress(&theCInfo);
+		return nil;
+	}
 
-  
-  theLimit = theCInfo.output_width * theCInfo.output_components;
-  
- 
-    while (theCInfo.output_scanline < theCInfo.output_height) 
-    {
-      (void) jpeg_read_scanlines (&theCInfo, (JSAMPARRAY) &theWrkCh16P, 1);
-	  theWrkCh16P += theLimit;
-//	  
-//	  
-//      /* put the scanline in the image */
-//      for (theLoop = 0; theLoop < (int) theLimit; theLoop ++)
-//      {
-//        *theWrkCh16P = theBuffer16P [theLoop];
-//        theWrkCh16P++;
-//      } /* for */
+	if (_rows <= 0 || _columns <= 0 || _samplesPerPixel <= 0 ||
+		theCInfo.output_width != (JDIMENSION)_columns ||
+		theCInfo.output_height != (JDIMENSION)_rows ||
+		theCInfo.output_components != _samplesPerPixel)
+	{
+		if (DCMDEBUG) {
+			NSLog(@"DCM JPEG12 dimension mismatch: SOF=%ux%ux%d vs DICOM=%dx%dx%d",
+				  theCInfo.output_width, theCInfo.output_height, theCInfo.output_components,
+				  _columns, _rows, _samplesPerPixel);
+		}
+		jpeg_destroy_decompress(&theCInfo);
+		return nil;
+	}
 
-    } /* while ...line by line decompression of the image */
-    
-    /* frees the row used by the decompressor */
+	size_t rowSamples = 0;
+	size_t totalSamples = 0;
+	size_t totalBytes = 0;
+	if (__builtin_mul_overflow((size_t)theCInfo.output_width, (size_t)theCInfo.output_components, &rowSamples) ||
+		__builtin_mul_overflow(rowSamples, (size_t)theCInfo.output_height, &totalSamples) ||
+		__builtin_mul_overflow(totalSamples, sizeof(unsigned short), &totalBytes) ||
+		totalBytes == 0 || totalBytes > (2ULL * 1024ULL * 1024ULL * 1024ULL))
+	{
+		jpeg_destroy_decompress(&theCInfo);
+		return nil;
+	}
 
-	free(theBuffer16P);
+	rawData = [NSMutableData dataWithLength:totalBytes];
+	if (rawData == nil) {
+		jpeg_destroy_decompress(&theCInfo);
+		return nil;
+	}
+	theWrkCh16P = (unsigned short *)[rawData mutableBytes];
 
-
+	while (theCInfo.output_scanline < theCInfo.output_height)
+	{
+		JDIMENSION linesRead = jpeg_read_scanlines(&theCInfo, (JSAMPARRAY)&theWrkCh16P, 1);
+		if (linesRead == 0) {
+			jpeg_destroy_decompress(&theCInfo);
+			return nil;
+		}
+		theWrkCh16P += rowSamples * (size_t)linesRead;
+	}
 
 	(void) jpeg_finish_decompress (&theCInfo);
-  
-  /* MAL added : cf Example.c */
-  /* Step 8: Release JPEG decompression object */
-
-  /* This is an important step since it will release a good deal of memory. */
 	jpeg_destroy_decompress(&theCInfo);
 	if (DCMDEBUG)
 		NSLog(@"JPEG12 decompressed data length: %d", (int) [rawData length]);

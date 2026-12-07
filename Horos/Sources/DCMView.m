@@ -40,6 +40,7 @@
 #import "StringTexture.h"
 #import "DCMPix.h"
 #import "ROI.h"
+#import "SRAnnotation.h"
 #import "NSFont_OpenGL.h"
 #import "DCMCursor.h"
 #import "GLString.h"
@@ -1341,7 +1342,8 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
     
     for( NSString *path in filenames)
     {
-        NSMutableArray*    roiArray = [NSUnarchiver unarchiveObjectWithFile: path];
+        NSArray*           decodedROIs = [SRAnnotation secureUnarchiveROIsFromData:[NSData dataWithContentsOfFile:path]];
+        NSMutableArray*    roiArray = decodedROIs ? [NSMutableArray arrayWithArray:decodedROIs] : nil;
         
         for( id loopItem1 in roiArray)
         {
@@ -1450,7 +1452,7 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
             if (result != NSFileHandlingPanelOKButton)
                 return;
             
-            [NSArchiver archiveRootObject:selectedROIs toFile:panel.URL.path];
+            [[SRAnnotation secureArchiveROIs:selectedROIs] writeToFile:panel.URL.path atomically:YES];
         }];
     }
     else
@@ -1566,7 +1568,8 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
     {
         [[self windowController] addToUndoQueue:@"roi"];
         
-        NSMutableArray*	roiArray = [NSUnarchiver unarchiveObjectWithData: archived_data];
+        NSArray*	decodedROIs = [SRAnnotation secureUnarchiveROIsFromData: archived_data];
+        NSMutableArray*	roiArray = decodedROIs ? [NSMutableArray arrayWithArray:decodedROIs] : nil;
         
         // Unselect all ROIs
         for( ROI *r in curRoiList) [r setROIMode: ROI_sleep];
@@ -1642,7 +1645,7 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
     else
     {
         [pb declareTypes:[NSArray arrayWithObjects:@"ROIObject", NSPasteboardTypeString, nil] owner:nil];
-        [pb setData: [NSArchiver archivedDataWithRootObject: roiSelectedArray] forType:@"ROIObject"];
+        [pb setData: [SRAnnotation secureArchiveROIs: roiSelectedArray] forType:@"ROIObject"];
         
         NSMutableString *r = [NSMutableString string];
         

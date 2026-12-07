@@ -200,7 +200,7 @@ getTransferSyntax(T_ASC_Association * assoc,
         /* all other transfer syntaxes are not supported; hence, set the error indicator variable */
         {
           char buf[256];
-          sprintf(buf, "DIMSE Unsupported transfer syntax: %s", ts);
+          snprintf(buf, sizeof(buf), "DIMSE Unsupported transfer syntax: %s", ts);
           OFCondition subCond = makeDcmnetCondition(DIMSEC_UNSUPPORTEDTRANSFERSYNTAX, OF_error, buf);
           cond = makeDcmnetSubCondition(DIMSEC_RECEIVEFAILED, OF_error, "DIMSE Failed to receive message", subCond);
         }
@@ -319,24 +319,27 @@ void DcmQueryRetrieveGetContext::callbackHandler(
 
 void DcmQueryRetrieveGetContext::addFailedUIDInstance(const char *sopInstance)
 {
-    int len;
+    if (sopInstance == NULL) return;
+    size_t sopLen = strlen(sopInstance);
 
     if (failedUIDs == NULL) {
-	if ((failedUIDs = (char*)malloc(DIC_UI_LEN+1)) == NULL) {
+	if ((failedUIDs = (char*)malloc(sopLen + 1)) == NULL) {
 	    DcmQueryRetrieveOptions::errmsg("malloc failure: addFailedUIDInstance");
 	    return;
 	}
-	strcpy(failedUIDs, sopInstance);
+	memcpy(failedUIDs, sopInstance, sopLen + 1);
     } else {
-	len = strlen(failedUIDs);
-	if ((failedUIDs = (char*)realloc(failedUIDs, 
-	    (len+strlen(sopInstance)+2))) == NULL) {
+	size_t len = strlen(failedUIDs);
+	size_t newCap = len + sopLen + 2;
+	char *tmp = (char*)realloc(failedUIDs, newCap);
+	if (tmp == NULL) {
 	    DcmQueryRetrieveOptions::errmsg("realloc failure: addFailedUIDInstance");
 	    return;
 	}
+	failedUIDs = tmp;
 	/* tag sopInstance onto end of old with '\' between */
-	strcat(failedUIDs, "\\");
-	strcat(failedUIDs, sopInstance);
+	strlcat(failedUIDs, "\\", newCap);
+	strlcat(failedUIDs, sopInstance, newCap);
     }
 }
 
@@ -381,8 +384,8 @@ OFCondition DcmQueryRetrieveGetContext::performGetSubOp(DIC_UI sopClass, DIC_UI 
     }
 	
     req.MessageID = msgId;
-    strcpy(req.AffectedSOPClassUID, sopClass);
-    strcpy(req.AffectedSOPInstanceUID, sopInstance);
+    strlcpy(req.AffectedSOPClassUID, sopClass, sizeof(req.AffectedSOPClassUID));
+    strlcpy(req.AffectedSOPInstanceUID, sopInstance, sizeof(req.AffectedSOPInstanceUID));
     req.DataSetType = DIMSE_DATASET_PRESENT;
     req.Priority = priority;
     req.opts = 0;
@@ -466,8 +469,8 @@ void DcmQueryRetrieveGetContext::getNextImage(DcmQueryRetrieveDatabaseStatus * d
 	T_ASC_PresentationContextID presId;
 	char outfname[ 4096];
 	
-	strcpy( outfname, "");
-	sprintf( outfname, "%s/QR-CGET-%d-%d.dcm", [[DicomDatabase activeLocalDatabase] tempDirPathC], seed++, getpid());
+	outfname[0] = '\0';
+	snprintf( outfname, sizeof(outfname), "%s/QR-CGET-%d-%d.dcm", [[DicomDatabase activeLocalDatabase] tempDirPathC], seed++, (int)getpid());
 	unlink( outfname);
 	
 	presId = ASC_findAcceptedPresentationContextID(origAssoc, subImgSOPClass);
@@ -487,7 +490,7 @@ void DcmQueryRetrieveGetContext::getNextImage(DcmQueryRetrieveDatabaseStatus * d
 		DcmXfer preferredXfer( xferSyntax);
 		OFBool status = YES;
 		
-		sprintf( outfname, "%s/QR-CGET-%d-%d.dcm", [[DicomDatabase activeLocalDatabase] tempDirPathC], seed++, getpid());
+		snprintf( outfname, sizeof(outfname), "%s/QR-CGET-%d-%d.dcm", [[DicomDatabase activeLocalDatabase] tempDirPathC], seed++, (int)getpid());
 		unlink( outfname);
 		
 		if (filexfer.isNotEncapsulated() && preferredXfer.isNotEncapsulated())
@@ -499,7 +502,7 @@ void DcmQueryRetrieveGetContext::getNextImage(DcmQueryRetrieveDatabaseStatus * d
 			status = compressFileFormat(fileformat, subImgFileName, outfname, xferSyntax);
 			
 			if( status)
-				strcpy( subImgFileName, outfname);
+				strlcpy( subImgFileName, outfname, MAXPATHLEN + 1);
 		}
 		else if (filexfer.isEncapsulated() && preferredXfer.isEncapsulated())
 		{
@@ -514,7 +517,7 @@ void DcmQueryRetrieveGetContext::getNextImage(DcmQueryRetrieveDatabaseStatus * d
 					status = compressFileFormat(fileformat, subImgFileName, outfname, xferSyntax);
 					
 					if( status)
-						strcpy( subImgFileName, outfname);
+						strlcpy( subImgFileName, outfname, MAXPATHLEN + 1);
 				}
                 else if( (filexfer.getXfer() == EXS_JPEGLSLossless && preferredXfer.getXfer() == EXS_JPEGLSLossy) ||
 				   (filexfer.getXfer() == EXS_JPEGLSLossy && preferredXfer.getXfer() == EXS_JPEGLSLossless))
@@ -524,7 +527,7 @@ void DcmQueryRetrieveGetContext::getNextImage(DcmQueryRetrieveDatabaseStatus * d
 					status = compressFileFormat(fileformat, subImgFileName, outfname, xferSyntax);
 					
 					if( status)
-						strcpy( subImgFileName, outfname);
+						strlcpy( subImgFileName, outfname, MAXPATHLEN + 1);
 				}
 				else
 				{
@@ -537,7 +540,7 @@ void DcmQueryRetrieveGetContext::getNextImage(DcmQueryRetrieveDatabaseStatus * d
 					status = compressFileFormat( fileformatDecompress, subImgFileName, outfname, xferSyntax);
 					
 					if( status)
-						strcpy( subImgFileName, outfname);
+						strlcpy( subImgFileName, outfname, MAXPATHLEN + 1);
 				}
 			}
 		}

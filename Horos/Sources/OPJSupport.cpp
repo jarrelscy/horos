@@ -69,7 +69,7 @@ struct opj_memory_stream
 static OPJ_SIZE_T opj_read_from_memory(void* p_buffer, OPJ_SIZE_T p_nb_bytes, void* p_user_data)
 {
     opj_memory_stream* ms = (opj_memory_stream*)p_user_data;
-    if (!ms || ms->offset >= ms->size) return (OPJ_SIZE_T)0;
+    if (!ms || ms->offset >= ms->size) return (OPJ_SIZE_T)-1;
 
     OPJ_SIZE_T remaining = ms->size - ms->offset;
     OPJ_SIZE_T read_bytes = (p_nb_bytes < remaining) ? p_nb_bytes : remaining;
@@ -361,10 +361,11 @@ void* OPJSupport::decompressJPEG2KWithBuffer(void* inputBuffer,
             || (max_tiles <= 0) || (max_reduction <= 0) )
         {
             decodeInfo.cstr_info = opj_get_cstr_info(decodeInfo.codec);
-            
-            max_reduction = decodeInfo.cstr_info->m_default_tile_info.tccp_info->numresolutions;
-            max_tiles = decodeInfo.cstr_info->tw * decodeInfo.cstr_info->th;
-            
+            if (decodeInfo.cstr_info && decodeInfo.cstr_info->m_default_tile_info.tccp_info)
+            {
+                max_reduction = decodeInfo.cstr_info->m_default_tile_info.tccp_info->numresolutions;
+                max_tiles = decodeInfo.cstr_info->tw * decodeInfo.cstr_info->th;
+            }
             decodeInfo.cstr_index = opj_get_cstr_index(decodeInfo.codec);
         }
         
@@ -453,183 +454,175 @@ void* OPJSupport::decompressJPEG2KWithBuffer(void* inputBuffer,
     }
     
     //---
-    
-    width = decodeInfo.image->comps[0].w;
-    height = decodeInfo.image->comps[0].h;
-    
-    long depth = (decodeInfo.image->comps[0].prec + 7)/8;
-    long decompressSize = width * height * decodeInfo.image->numcomps * depth;
-    if (decompressedBufferSize)
-    *decompressedBufferSize = decompressSize;;
-    
-    if (!inputBuffer )
+    if (!decodeInfo.image || decodeInfo.image->numcomps == 0 || !decodeInfo.image->comps)
     {
-        inputBuffer =  malloc(decompressSize);
+        release(&decodeInfo);
+        opj_destroy_cstr_index(&(decodeInfo.cstr_index));
+        return NULL;
     }
-    
-    if (colorModel)
-    *colorModel = 0;
-    
-    if ((decodeInfo.image->numcomps >= 3
-         && decodeInfo.image->comps[0].dx == decodeInfo.image->comps[1].dx
-         && decodeInfo.image->comps[1].dx == decodeInfo.image->comps[2].dx
-         && decodeInfo.image->comps[0].dy == decodeInfo.image->comps[1].dy
-         && decodeInfo.image->comps[1].dy == decodeInfo.image->comps[2].dy
-         && decodeInfo.image->comps[0].prec == decodeInfo.image->comps[1].prec
-         && decodeInfo.image->comps[1].prec == decodeInfo.image->comps[2].prec
-         )/* RGB[A] */
-        ||
-        (decodeInfo.image->numcomps == 2
-         && decodeInfo.image->comps[0].dx == decodeInfo.image->comps[1].dx
-         && decodeInfo.image->comps[0].dy == decodeInfo.image->comps[1].dy
-         && decodeInfo.image->comps[0].prec == decodeInfo.image->comps[1].prec
-         )
-        ) /* GA */
+
+    width = (int)decodeInfo.image->comps[0].w;
+    height = (int)decodeInfo.image->comps[0].h;
+    OPJ_UINT32 prec0 = decodeInfo.image->comps[0].prec;
+    if (width <= 0 || height <= 0 || prec0 == 0 || prec0 > 16)
     {
-        int  has_alpha4, has_alpha2, has_rgb;
+        release(&decodeInfo);
+        opj_destroy_cstr_index(&(decodeInfo.cstr_index));
+        return NULL;
+    }
+
+    for (OPJ_UINT32 c = 0; c < decodeInfo.image->numcomps; ++c)
+    {
+        if (!decodeInfo.image->comps[c].data ||
+            decodeInfo.image->comps[c].w != (OPJ_UINT32)width ||
+            decodeInfo.image->comps[c].h != (OPJ_UINT32)height)
+        {
+            release(&decodeInfo);
+            opj_destroy_cstr_index(&(decodeInfo.cstr_index));
+            return NULL;
+        }
+    }
+
+    size_t numPixels = 0;
+    if (__builtin_mul_overflow((size_t)width, (size_t)height, &numPixels))
+    {
+        release(&decodeInfo);
+        opj_destroy_cstr_index(&(decodeInfo.cstr_index));
+        return NULL;
+    }
+
+    const bool isRGBorGA =
+        ((decodeInfo.image->numcomps >= 3 &&
+          decodeInfo.image->comps[0].dx == decodeInfo.image->comps[1].dx &&
+          decodeInfo.image->comps[1].dx == decodeInfo.image->comps[2].dx &&
+          decodeInfo.image->comps[0].dy == decodeInfo.image->comps[1].dy &&
+          decodeInfo.image->comps[1].dy == decodeInfo.image->comps[2].dy &&
+          decodeInfo.image->comps[0].prec == decodeInfo.image->comps[1].prec &&
+          decodeInfo.image->comps[1].prec == decodeInfo.image->comps[2].prec) ||
+         (decodeInfo.image->numcomps == 2 &&
+          decodeInfo.image->comps[0].dx == decodeInfo.image->comps[1].dx &&
+          decodeInfo.image->comps[0].dy == decodeInfo.image->comps[1].dy &&
+          decodeInfo.image->comps[0].prec == decodeInfo.image->comps[1].prec));
+
+    size_t bytesPerPixel = 0;
+    if (isRGBorGA) {
+        bytesPerPixel = (decodeInfo.image->numcomps == 4 || decodeInfo.image->numcomps == 2) ? 4 : 3;
+    } else {
+        bytesPerPixel = (prec0 <= 8) ? 1 : 2;
+    }
+
+    size_t decompressSize = 0;
+    if (__builtin_mul_overflow(numPixels, bytesPerPixel, &decompressSize) ||
+        decompressSize == 0 || decompressSize > (2ULL * 1024ULL * 1024ULL * 1024ULL))
+    {
+        release(&decodeInfo);
+        opj_destroy_cstr_index(&(decodeInfo.cstr_index));
+        return NULL;
+    }
+
+    if (!inputBuffer)
+    {
+        inputBuffer = malloc(decompressSize);
+        if (!inputBuffer)
+        {
+            release(&decodeInfo);
+            opj_destroy_cstr_index(&(decodeInfo.cstr_index));
+            return NULL;
+        }
+    }
+    else if (decompressedBufferSize && *decompressedBufferSize > 0 &&
+             (size_t)*decompressedBufferSize < decompressSize)
+    {
+        release(&decodeInfo);
+        opj_destroy_cstr_index(&(decodeInfo.cstr_index));
+        return NULL;
+    }
+    if (decompressedBufferSize)
+        *decompressedBufferSize = (long)decompressSize;
+
+    if (colorModel)
+        *colorModel = 0;
+
+    if (isRGBorGA)
+    {
+        int has_alpha4, has_alpha2, has_rgb;
         int *red, *green, *blue, *alpha;
-        
+
         if (colorModel)
-        *colorModel = 1;
-        
+            *colorModel = 1;
+
         alpha = NULL;
-        
-        has_rgb = (decodeInfo.image->numcomps == 3);
+
+        has_rgb = (decodeInfo.image->numcomps >= 3);
         has_alpha4 = (decodeInfo.image->numcomps == 4);
         has_alpha2 = (decodeInfo.image->numcomps == 2);
         hasAlpha = (has_alpha4 || has_alpha2);
-        
-        if(has_rgb)
+
+        if (has_rgb)
         {
             red = decodeInfo.image->comps[0].data;
             green = decodeInfo.image->comps[1].data;
             blue = decodeInfo.image->comps[2].data;
-            
-            if(has_alpha4)
-            {
+            if (has_alpha4)
                 alpha = decodeInfo.image->comps[3].data;
-            }
-            
-        }    /* if(has_rgb) */
+        }
         else
         {
             red = green = blue = decodeInfo.image->comps[0].data;
-            if(has_alpha2)
-            {
+            if (has_alpha2)
                 alpha = decodeInfo.image->comps[1].data;
-            }
-        }    /* if(has_rgb) */
-        
-        ac = 255;/* 255: FULLY_OPAQUE; 0: FULLY_TRANSPARENT */
-        
-        unsigned char* ptrIBody = (unsigned char*)inputBuffer;
-        for(i = 0; i < width*height; i++)
+        }
+
+        ac = 255;
+        unsigned char *ptrIBody = (unsigned char *)inputBuffer;
+        for (size_t idx = 0; idx < numPixels; ++idx)
         {
             rc = (unsigned char)*red++;
             gc = (unsigned char)*green++;
             bc = (unsigned char)*blue++;
-            if(hasAlpha)
-            {
-                ac = (unsigned char)*alpha++;;
-            }
-            
-            /*                         A        R          G       B
-             */
-            //*ptrIBody++ = (int)((ac<<24) | (rc<<16) | (gc<<8) | bc);
-            *ptrIBody = rc;
-            ptrIBody++;
-            *ptrIBody = gc;
-            ptrIBody++;
-            *ptrIBody = bc;
-            ptrIBody++;
+            if (hasAlpha && alpha)
+                ac = (unsigned char)*alpha++;
+
+            *ptrIBody++ = rc;
+            *ptrIBody++ = gc;
+            *ptrIBody++ = bc;
             if (hasAlpha)
-            {
-                *ptrIBody = ac;
-                ptrIBody++;
-            }
-        }    /* for(i) */
-    }/* if (decodeInfo.image->numcomps >= 3  */
-    else if(decodeInfo.image->numcomps == 1) /* Grey */
-    {
-        /* 1 component 8 or 16 bpp decodeInfo.image
-         */
-        int *grey = decodeInfo.image->comps[0].data;
-        if(decodeInfo.image->comps[0].prec <= 8)
-        {
-            char* ptrBBody = (char*)inputBuffer;
-            for(i=0; i<width*height; i++)
-            {
-                *ptrBBody++ = *grey++;
-            }
-            /* Replace image8 buffer:
-             */
+                *ptrIBody++ = ac;
         }
-        else /* prec[9:16] */
+    }
+    else if (decodeInfo.image->numcomps == 1)
+    {
+        int *grey = decodeInfo.image->comps[0].data;
+        if (decodeInfo.image->comps[0].prec <= 8)
         {
-            int *grey = decodeInfo.image->comps[0].data;
-            //int ushift = 0, dshift = 0, force16 = 0;
-            
-            short* ptrSBody = (short*)inputBuffer;
-            
-            for(i=0; i<width*height; i++)
-            {
-                //disable shift up for signed data: don't know why we are doing this
-                *ptrSBody++ = *grey++;
-            }
-            /* Replace image16 buffer:
-             */
+            char *ptrBBody = (char *)inputBuffer;
+            for (size_t idx = 0; idx < numPixels; ++idx)
+                *ptrBBody++ = (char)*grey++;
+        }
+        else
+        {
+            short *ptrSBody = (short *)inputBuffer;
+            for (size_t idx = 0; idx < numPixels; ++idx)
+                *ptrSBody++ = (short)*grey++;
         }
     }
     else
     {
-        int *grey;
-        
-        fprintf(stderr,"%s:%d:Can show only first component of decodeInfo.image\n"
-                "  components(%d) prec(%d) color_space[%d](%s)\n"
-                "  RECT(%d,%d,%d,%d)\n",__FILE__,__LINE__,decodeInfo.image->numcomps,
-                decodeInfo.image->comps[0].prec,
-                decodeInfo.image->color_space,clr_space(decodeInfo.image->color_space),
-                decodeInfo.image->x0,decodeInfo.image->y0,decodeInfo.image->x1,decodeInfo.image->y1 );
-        
-        for(i = 0; i < decodeInfo.image->numcomps; ++i)
+        int *grey = decodeInfo.image->comps[0].data;
+        if (decodeInfo.image->comps[0].prec <= 8)
         {
-            fprintf(stderr,"[%d]dx(%d) dy(%d) w(%d) h(%d) signed(%u)\n",i,
-                    decodeInfo.image->comps[i].dx ,decodeInfo.image->comps[i].dy,
-                    decodeInfo.image->comps[i].w,decodeInfo.image->comps[i].h,
-                    decodeInfo.image->comps[i].sgnd);
+            char *ptrBBody = (char *)inputBuffer;
+            for (size_t idx = 0; idx < numPixels; ++idx)
+                *ptrBBody++ = (char)*grey++;
         }
-        
-        /* 1 component 8 or 16 bpp decodeInfo.image
-         */
-        grey = decodeInfo.image->comps[0].data;
-        if(decodeInfo.image->comps[0].prec <= 8)
+        else
         {
-            char* ptrBBody = (char*)inputBuffer;
-            for(i=0; i<width*height; i++)
-            {
-                *ptrBBody++ = *grey++;
-            }
-            /* Replace image8 buffer:
-             */
-        }
-        else /* prec[9:16] */
-        {
-            int *grey;
-            //int ushift = 0, dshift = 0, force16 = 0;
-            
-            grey = decodeInfo.image->comps[0].data;
-            
-            short* ptrSBody = (short*)inputBuffer;
-            
-            for(i=0; i<width*height; i++)
-            {
-                *ptrSBody++ = *grey++;
-            }
-            /* Replace image16 buffer:
-             */
+            short *ptrSBody = (short *)inputBuffer;
+            for (size_t idx = 0; idx < numPixels; ++idx)
+                *ptrSBody++ = (short)*grey++;
         }
     }
-    
+
     release(&decodeInfo);
     opj_destroy_cstr_index(&(decodeInfo.cstr_index));
     

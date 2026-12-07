@@ -672,6 +672,11 @@ int spline( NSPoint *Pt, int tot, NSPoint **newPt, long **correspondingSegmentPt
 	}
 }
 
++ (BOOL)supportsSecureCoding
+{
+	return YES;
+}
+
 - (id) initWithCoder:(NSCoder*) coder
 {
 	long fileVersion;
@@ -682,190 +687,268 @@ int spline( NSPoint *Pt, int tot, NSPoint **newPt, long **correspondingSegmentPt
 		groupID = 0.0;
 		PointUnderMouse = -1;
 		selectedModifyPoint = -1;
-		
-		fileVersion = [coder versionForClassName: @"ROI"];
-		
 		parentROI = nil;
-		points = [coder decodeObject];
-		rect = NSRectFromString( [coder decodeObject]);
-		type = [[coder decodeObject] floatValue];
-        
-        
-/////////////////////////////////// OsiriX 6.0 or later ////////////////////////////////
-        //tBall,                      //  30
-        //tOvalAngle                  //  31
-        if (type == 31 || type == 30)
-        {
-            [self release];
-            return nil;
-        }
-////////////////////////////////////////////////////////////////////////////////////////
-        
-        
-		needQuartz = [[coder decodeObject] floatValue];
-		thickness = [[coder decodeObject] floatValue];
-		fill = [[coder decodeObject] floatValue];
-		opacity = [[coder decodeObject] floatValue];
-		color.red = [[coder decodeObject] floatValue];
-		color.green = [[coder decodeObject] floatValue];
-		color.blue = [[coder decodeObject] floatValue];
-		name = [coder decodeObject];
-		comments = [coder decodeObject];
-		pixelSpacingX = [[coder decodeObject] floatValue];
-		imageOrigin = NSPointFromString( [coder decodeObject]);
-		
-		if( fileVersion >= 2)
+
+		if ([coder allowsKeyedCoding])
 		{
-			pixelSpacingY = [[coder decodeObject] floatValue];
-		}
-		else pixelSpacingY = pixelSpacingX;
-		
-		if (type == tPlain)
-		{
-			textureWidth = [[coder decodeObject] intValue];
-			[[coder decodeObject] intValue];	// Keep it for backward compatibility & compatibility with encoder
-			textureHeight = [[coder decodeObject] intValue];
-			[[coder decodeObject] intValue];	// Keep it for backward compatibility & compatibility with encoder
-			
-			textureUpLeftCornerX = [[coder decodeObject] intValue];
-			textureUpLeftCornerY = [[coder decodeObject] intValue];
-			textureDownRightCornerX = [[coder decodeObject] intValue];
-			textureDownRightCornerY = [[coder decodeObject] intValue];
-			
-			textureBuffer=(unsigned char*)malloc(textureWidth*textureHeight*sizeof(unsigned char));
-			
-			@try
+			NSSet *pointsClasses = [NSSet setWithObjects:[NSArray class], [NSMutableArray class], [MyPoint class], nil];
+			NSSet *zClasses = [NSSet setWithObjects:[NSArray class], [NSMutableArray class], [NSNumber class], nil];
+			id decodedPoints = [coder decodeObjectOfClasses:pointsClasses forKey:@"points"];
+			points = [decodedPoints isKindOfClass:[NSMutableArray class]] ? decodedPoints : (decodedPoints ? [NSMutableArray arrayWithArray:decodedPoints] : [NSMutableArray array]);
+
+			NSString *rectStr = [coder decodeObjectOfClass:[NSString class] forKey:@"rect"];
+			rect = rectStr ? NSRectFromString(rectStr) : NSZeroRect;
+			type = [coder decodeIntForKey:@"type"];
+			if (type == 31 || type == 30)
 			{
-				unsigned char* pointerBuff=(unsigned char*)[[coder decodeObject] bytes];
-				
-				for( int j=0; j<textureHeight; j++ )
-				{
-					for( int i=0; i<textureWidth; i++ )
-						textureBuffer[i+j*textureWidth]=pointerBuff[i+j*textureWidth];
+				[self release];
+				return nil;
+			}
+			needQuartz = [coder decodeBoolForKey:@"needQuartz"];
+			thickness = [coder decodeFloatForKey:@"thickness"];
+			fill = [coder decodeBoolForKey:@"fill"];
+			opacity = [coder decodeFloatForKey:@"opacity"];
+			color.red = [coder decodeIntForKey:@"colorRed"];
+			color.green = [coder decodeIntForKey:@"colorGreen"];
+			color.blue = [coder decodeIntForKey:@"colorBlue"];
+			name = [coder decodeObjectOfClass:[NSString class] forKey:@"name"];
+			comments = [coder decodeObjectOfClass:[NSString class] forKey:@"comments"];
+			pixelSpacingX = [coder decodeFloatForKey:@"pixelSpacingX"];
+			NSString *originStr = [coder decodeObjectOfClass:[NSString class] forKey:@"imageOrigin"];
+			imageOrigin = originStr ? NSPointFromString(originStr) : NSZeroPoint;
+			pixelSpacingY = [coder containsValueForKey:@"pixelSpacingY"] ? [coder decodeFloatForKey:@"pixelSpacingY"] : pixelSpacingX;
+
+			if (type == tPlain)
+			{
+				textureWidth = [coder decodeIntForKey:@"textureWidth"];
+				textureHeight = [coder decodeIntForKey:@"textureHeight"];
+				textureUpLeftCornerX = [coder decodeIntForKey:@"textureUpLeftCornerX"];
+				textureUpLeftCornerY = [coder decodeIntForKey:@"textureUpLeftCornerY"];
+				textureDownRightCornerX = [coder decodeIntForKey:@"textureDownRightCornerX"];
+				textureDownRightCornerY = [coder decodeIntForKey:@"textureDownRightCornerY"];
+
+				if (textureWidth <= 0 || textureHeight <= 0) {
+					[self release];
+					return nil;
 				}
+				size_t texBytes = 0;
+				if (__builtin_mul_overflow((size_t)textureWidth, (size_t)textureHeight, &texBytes) ||
+					texBytes > (64ULL * 1024ULL * 1024ULL)) {
+					[self release];
+					return nil;
+				}
+				NSData *texData = [coder decodeObjectOfClass:[NSData class] forKey:@"textureBuffer"];
+				if (![texData isKindOfClass:[NSData class]] || [texData length] < texBytes) {
+					[self release];
+					return nil;
+				}
+				textureBuffer = (unsigned char *)malloc(texBytes);
+				if (!textureBuffer) {
+					[self release];
+					return nil;
+				}
+				memcpy(textureBuffer, [texData bytes], texBytes);
 			}
-			@catch (NSException * e)
+
+			id decodedZ = [coder decodeObjectOfClasses:zClasses forKey:@"zPositions"];
+			zPositions = [decodedZ isKindOfClass:[NSMutableArray class]] ? decodedZ : (decodedZ ? [NSMutableArray arrayWithArray:decodedZ] : [NSMutableArray array]);
+
+			offsetTextBox_x = [coder decodeFloatForKey:@"offsetTextBox_x"];
+			offsetTextBox_y = [coder decodeFloatForKey:@"offsetTextBox_y"];
+			_calciumThreshold = [coder decodeIntForKey:@"calciumThreshold"];
+			_displayCalciumScoring = [coder decodeBoolForKey:@"displayCalciumScoring"];
+			groupID = [coder decodeDoubleForKey:@"groupID"];
+
+			if (type == tLayerROI)
 			{
+				layerImageJPEG = [[coder decodeObjectOfClass:[NSData class] forKey:@"layerImageJPEG"] retain];
+				layerImage = layerImageJPEG ? [[NSImage alloc] initWithData:layerImageJPEG] : nil;
+				while ([ctxArray count]) [self deleteTexture:[ctxArray lastObject]];
 			}
-		}
-		
-		if( fileVersion >= 3)
-		{
-			zPositions = [coder decodeObject];
-		}
-		else zPositions = [[NSMutableArray array] retain];
-		
-		if( fileVersion >= 4)
-		{
-			offsetTextBox_x = [[coder decodeObject] floatValue];
-			offsetTextBox_y = [[coder decodeObject] floatValue];
+			textualBoxLine1 = [[coder decodeObjectOfClass:[NSString class] forKey:@"textualBoxLine1"] retain];
+			textualBoxLine2 = [[coder decodeObjectOfClass:[NSString class] forKey:@"textualBoxLine2"] retain];
+			textualBoxLine3 = [[coder decodeObjectOfClass:[NSString class] forKey:@"textualBoxLine3"] retain];
+			textualBoxLine4 = [[coder decodeObjectOfClass:[NSString class] forKey:@"textualBoxLine4"] retain];
+			textualBoxLine5 = [[coder decodeObjectOfClass:[NSString class] forKey:@"textualBoxLine5"] retain];
+
+			isLayerOpacityConstant = [coder decodeBoolForKey:@"isLayerOpacityConstant"];
+			canColorizeLayer = [coder decodeBoolForKey:@"canColorizeLayer"];
+			layerColor = [[coder decodeObjectOfClass:[NSColor class] forKey:@"layerColor"] retain];
+			displayTextualData = [coder containsValueForKey:@"displayTextualData"] ? [coder decodeBoolForKey:@"displayTextualData"] : YES;
+			canResizeLayer = [coder decodeBoolForKey:@"canResizeLayer"];
+			selectable = [coder containsValueForKey:@"selectable"] ? [coder decodeBoolForKey:@"selectable"] : YES;
+			locked = [coder decodeBoolForKey:@"locked"];
+			isAliased = [coder decodeBoolForKey:@"isAliased"];
+			_isSpline = [coder decodeBoolForKey:@"isSpline"];
+			_hasIsSpline = [coder decodeBoolForKey:@"hasIsSpline"];
 		}
 		else
 		{
-			offsetTextBox_x = 0;
-			offsetTextBox_y = 0;
-		}
-		
-		if (fileVersion >= 5) {
-			_calciumThreshold = [[coder decodeObject] intValue];
-			_displayCalciumScoring = [[coder decodeObject] boolValue];
+			fileVersion = [coder versionForClassName: @"ROI"];
+			points = [coder decodeObject];
+			rect = NSRectFromString( [coder decodeObject]);
+			type = [[coder decodeObject] floatValue];
+			if (type == 31 || type == 30)
+			{
+				[self release];
+				return nil;
+			}
+			needQuartz = [[coder decodeObject] floatValue];
+			thickness = [[coder decodeObject] floatValue];
+			fill = [[coder decodeObject] floatValue];
+			opacity = [[coder decodeObject] floatValue];
+			color.red = [[coder decodeObject] floatValue];
+			color.green = [[coder decodeObject] floatValue];
+			color.blue = [[coder decodeObject] floatValue];
+			name = [coder decodeObject];
+			comments = [coder decodeObject];
+			pixelSpacingX = [[coder decodeObject] floatValue];
+			imageOrigin = NSPointFromString( [coder decodeObject]);
+			
+			if( fileVersion >= 2)
+			{
+				pixelSpacingY = [[coder decodeObject] floatValue];
+			}
+			else pixelSpacingY = pixelSpacingX;
+			
+			if (type == tPlain)
+			{
+				textureWidth = [[coder decodeObject] intValue];
+				[[coder decodeObject] intValue];
+				textureHeight = [[coder decodeObject] intValue];
+				[[coder decodeObject] intValue];
+				
+				textureUpLeftCornerX = [[coder decodeObject] intValue];
+				textureUpLeftCornerY = [[coder decodeObject] intValue];
+				textureDownRightCornerX = [[coder decodeObject] intValue];
+				textureDownRightCornerY = [[coder decodeObject] intValue];
+
+				if (textureWidth <= 0 || textureHeight <= 0) {
+					[self release];
+					return nil;
+				}
+				size_t texBytes = 0;
+				if (__builtin_mul_overflow((size_t)textureWidth, (size_t)textureHeight, &texBytes) ||
+					texBytes > (64ULL * 1024ULL * 1024ULL)) {
+					[self release];
+					return nil;
+				}
+				NSData *texData = [coder decodeObject];
+				if (![texData isKindOfClass:[NSData class]] || [texData length] < texBytes) {
+					[self release];
+					return nil;
+				}
+				textureBuffer = (unsigned char *)malloc(texBytes);
+				if (!textureBuffer) {
+					[self release];
+					return nil;
+				}
+				memcpy(textureBuffer, [texData bytes], texBytes);
+			}
+
+			if( fileVersion >= 3)
+			{
+				zPositions = [coder decodeObject];
+			}
+			else zPositions = [[NSMutableArray array] retain];
+
+			if( fileVersion >= 4)
+			{
+				offsetTextBox_x = [[coder decodeObject] floatValue];
+				offsetTextBox_y = [[coder decodeObject] floatValue];
+			}
+			else
+			{
+				offsetTextBox_x = 0;
+				offsetTextBox_y = 0;
+			}
+
+			if (fileVersion >= 5) {
+				_calciumThreshold = [[coder decodeObject] intValue];
+				_displayCalciumScoring = [[coder decodeObject] boolValue];
+			}
+
+			if (fileVersion >= 6)
+			{
+				groupID = [[coder decodeObject] doubleValue];
+				if (type==tLayerROI)
+				{
+					layerImageJPEG = [coder decodeObject];
+					[layerImageJPEG retain];
+					layerImage = [[NSImage alloc] initWithData: layerImageJPEG];
+					while( [ctxArray count]) [self deleteTexture: [ctxArray lastObject]];
+				}
+				textualBoxLine1 = [[coder decodeObject] retain];
+				textualBoxLine2 = [[coder decodeObject] retain];
+				textualBoxLine3 = [[coder decodeObject] retain];
+				textualBoxLine4 = [[coder decodeObject] retain];
+				textualBoxLine5 = [[coder decodeObject] retain];
+			}
+
+			if (fileVersion >= 7)
+			{
+				isLayerOpacityConstant = [[coder decodeObject] boolValue];
+				canColorizeLayer = [[coder decodeObject] boolValue];
+				layerColor = [coder decodeObject];
+				if(layerColor)[layerColor retain];
+				displayTextualData = [[coder decodeObject] boolValue];
+			}
+			else displayTextualData = YES;
+
+			if (fileVersion >= 8)
+			{
+				canResizeLayer = [[coder decodeObject] boolValue];
+			}
+
+			if( fileVersion >= 9)
+			{
+				selectable = [[coder decodeObject] boolValue];
+				locked = [[coder decodeObject] boolValue];
+			}
+			else
+			{
+				selectable = YES;
+				locked = NO;
+			}
+
+			if( fileVersion >= 10)
+			{
+				isAliased = [[coder decodeObject] boolValue];
+			}
+			else
+			{
+				isAliased = NO;
+			}
+
+			if( fileVersion >= 11)
+			{
+				_isSpline = [[coder decodeObject] boolValue];
+				_hasIsSpline = [[coder decodeObject] boolValue];
+			}
+			else
+			{
+				_isSpline = NO;
+				_hasIsSpline = NO;
+			}
+
+			if( fileVersion >= 12)
+			{
+				[[coder decodeObject] copy];
+			}
+
+			if( fileVersion >= 13 && type == 31)
+			{
+				[[coder decodeObject] doubleValue];
+				[[coder decodeObject] doubleValue];
+			}
+
+			if( fileVersion >= 14)
+				[[coder decodeObject] doubleValue];
+
+			if( fileVersion >= 15)
+				[[coder decodeObject] doubleValue];
 		}
 
-		if (fileVersion >= 6)
-		{
-			groupID = [[coder decodeObject] doubleValue];
-			if (type==tLayerROI)
-			{
-				layerImageJPEG = [coder decodeObject];
-				[layerImageJPEG retain];
-//				layerImageWhenSelectedJPEG = [coder decodeObject];
-//				[layerImageWhenSelectedJPEG retain];
-				
-				layerImage = [[NSImage alloc] initWithData: layerImageJPEG];
-//				layerImageWhenSelected = [[NSImage alloc] initWithData: layerImageWhenSelectedJPEG];
-				
-				while( [ctxArray count]) [self deleteTexture: [ctxArray lastObject]];
-				//needsLoadTexture2 = YES;
-			}
-			textualBoxLine1 = [coder decodeObject];
-			textualBoxLine2 = [coder decodeObject];
-			textualBoxLine3 = [coder decodeObject];
-			textualBoxLine4 = [coder decodeObject];
-			textualBoxLine5 = [coder decodeObject];
-			[textualBoxLine1 retain];
-			[textualBoxLine2 retain];
-			[textualBoxLine3 retain];
-			[textualBoxLine4 retain];
-			[textualBoxLine5 retain];
-		}
-
-		if (fileVersion >= 7)
-		{
-			isLayerOpacityConstant = [[coder decodeObject] boolValue];
-			canColorizeLayer = [[coder decodeObject] boolValue];
-			layerColor = [coder decodeObject];
-			if(layerColor)[layerColor retain];
-			displayTextualData = [[coder decodeObject] boolValue];
-		}
-		else displayTextualData = YES;
-		
-		if (fileVersion >= 8)
-		{
-			canResizeLayer = [[coder decodeObject] boolValue];
-		}
-		
-		if( fileVersion >= 9)
-		{
-			selectable = [[coder decodeObject] boolValue];
-			locked = [[coder decodeObject] boolValue];
-		}
-		else
-		{
-			selectable = YES;
-			locked = NO;
-		}
-		
-		if( fileVersion >= 10)
-		{
-			isAliased = [[coder decodeObject] boolValue];
-		}
-		else
-		{
-			isAliased = NO;
-		}
-		
-		if( fileVersion >= 11)
-		{
-			_isSpline = [[coder decodeObject] boolValue];
-			_hasIsSpline = [[coder decodeObject] boolValue];
-		}
-		else
-		{
-			_isSpline = NO;
-			_hasIsSpline = NO;
-		}
-        
-        
-/////////////////////////////////// OsiriX 6.0 or later ////////////////////////////////
-        if( fileVersion >= 12)
-        {
-            /*savedStudyInstanceUID =*/ [[coder decodeObject] copy];
-        }
-        
-        if( fileVersion >= 13 && type == 31/*tOvalAngle*/)
-        {
-            /*ovalAngle1 =*/ [[coder decodeObject] doubleValue];
-            /*ovalAngle2 =*/ [[coder decodeObject] doubleValue];
-        }
-        
-        if( fileVersion >= 14)
-            /*roiRotation =*/ [[coder decodeObject] doubleValue];
-        
-        if( fileVersion >= 15)
-            /*zLocation =*/ [[coder decodeObject] doubleValue];
-////////////////////////////////////////////////////////////////////////////////////////
-		
-        
 		[points retain];
 		[name retain];
 		[comments retain];
@@ -1018,6 +1101,67 @@ int spline( NSPoint *Pt, int tot, NSPoint **newPt, long **correspondingSegmentPt
 {
 	[ROI setVersion:ROIVERSION];
 	
+	if ([coder allowsKeyedCoding])
+	{
+		[coder encodeObject:points forKey:@"points"];
+		[coder encodeObject:NSStringFromRect(rect) forKey:@"rect"];
+		[coder encodeInt:type forKey:@"type"];
+		[coder encodeBool:needQuartz forKey:@"needQuartz"];
+		[coder encodeFloat:thickness forKey:@"thickness"];
+		[coder encodeBool:fill forKey:@"fill"];
+		[coder encodeFloat:opacity forKey:@"opacity"];
+		[coder encodeInt:color.red forKey:@"colorRed"];
+		[coder encodeInt:color.green forKey:@"colorGreen"];
+		[coder encodeInt:color.blue forKey:@"colorBlue"];
+		[coder encodeObject:name forKey:@"name"];
+		[coder encodeObject:comments forKey:@"comments"];
+		[coder encodeFloat:pixelSpacingX forKey:@"pixelSpacingX"];
+		[coder encodeObject:NSStringFromPoint(imageOrigin) forKey:@"imageOrigin"];
+		[coder encodeFloat:pixelSpacingY forKey:@"pixelSpacingY"];
+		if (type == tPlain && textureBuffer != NULL && textureWidth > 0 && textureHeight > 0)
+		{
+			size_t texBytes = 0;
+			if (!__builtin_mul_overflow((size_t)textureWidth, (size_t)textureHeight, &texBytes))
+			{
+				[coder encodeInt:textureWidth forKey:@"textureWidth"];
+				[coder encodeInt:textureHeight forKey:@"textureHeight"];
+				[coder encodeInt:textureUpLeftCornerX forKey:@"textureUpLeftCornerX"];
+				[coder encodeInt:textureUpLeftCornerY forKey:@"textureUpLeftCornerY"];
+				[coder encodeInt:textureDownRightCornerX forKey:@"textureDownRightCornerX"];
+				[coder encodeInt:textureDownRightCornerY forKey:@"textureDownRightCornerY"];
+				[coder encodeObject:[NSData dataWithBytes:textureBuffer length:texBytes] forKey:@"textureBuffer"];
+			}
+		}
+		[coder encodeObject:zPositions forKey:@"zPositions"];
+		[coder encodeFloat:offsetTextBox_x forKey:@"offsetTextBox_x"];
+		[coder encodeFloat:offsetTextBox_y forKey:@"offsetTextBox_y"];
+		[coder encodeInt:_calciumThreshold forKey:@"calciumThreshold"];
+		[coder encodeBool:_displayCalciumScoring forKey:@"displayCalciumScoring"];
+		[coder encodeDouble:groupID forKey:@"groupID"];
+		if (type == tLayerROI)
+		{
+			if (layerImageJPEG == nil)
+				[self generateEncodedLayerImage];
+			[coder encodeObject:layerImageJPEG forKey:@"layerImageJPEG"];
+		}
+		[coder encodeObject:textualBoxLine1 forKey:@"textualBoxLine1"];
+		[coder encodeObject:textualBoxLine2 forKey:@"textualBoxLine2"];
+		[coder encodeObject:textualBoxLine3 forKey:@"textualBoxLine3"];
+		[coder encodeObject:textualBoxLine4 forKey:@"textualBoxLine4"];
+		[coder encodeObject:textualBoxLine5 forKey:@"textualBoxLine5"];
+		[coder encodeBool:isLayerOpacityConstant forKey:@"isLayerOpacityConstant"];
+		[coder encodeBool:canColorizeLayer forKey:@"canColorizeLayer"];
+		[coder encodeObject:layerColor forKey:@"layerColor"];
+		[coder encodeBool:displayTextualData forKey:@"displayTextualData"];
+		[coder encodeBool:canResizeLayer forKey:@"canResizeLayer"];
+		[coder encodeBool:selectable forKey:@"selectable"];
+		[coder encodeBool:locked forKey:@"locked"];
+		[coder encodeBool:isAliased forKey:@"isAliased"];
+		[coder encodeBool:_isSpline forKey:@"isSpline"];
+		[coder encodeBool:_hasIsSpline forKey:@"hasIsSpline"];
+		return;
+	}
+
     [coder encodeObject:points];
     [coder encodeObject:NSStringFromRect(rect)];
     [coder encodeObject:[NSNumber numberWithFloat:type]]; 
@@ -1047,7 +1191,7 @@ int spline( NSPoint *Pt, int tot, NSPoint **newPt, long **correspondingSegmentPt
 		[coder encodeObject:[NSNumber numberWithInt:textureDownRightCornerX]];
 		[coder encodeObject:[NSNumber numberWithInt:textureDownRightCornerY]];
 		
-		[coder encodeObject:[NSData dataWithBytes:textureBuffer length:(textureWidth*textureHeight)]];
+		[coder encodeObject:[NSData dataWithBytes:textureBuffer length:((size_t)textureWidth*(size_t)textureHeight)]];
 	}
 	[coder encodeObject:zPositions];
 	[coder encodeObject:[NSNumber numberWithFloat:offsetTextBox_x]];
@@ -1061,21 +1205,9 @@ int spline( NSPoint *Pt, int tot, NSPoint **newPt, long **correspondingSegmentPt
 	{
 		if( layerImageJPEG == nil)
 		{
-//			NSBitmapImageRep *imageRep = [NSBitmapImageRep imageRepWithData: [layerImage TIFFRepresentation]];
-//			NSDictionary *imageProps = [NSDictionary dictionaryWithObject:[NSNumber numberWithFloat:0.3] forKey:NSImageCompressionFactor];
-//	
-//			layerImageJPEG = [[imageRep representationUsingType:NSJPEG2000FileType properties:imageProps] retain];	//NSJPEGFileType
 			[self generateEncodedLayerImage];
 		}
-//		if( layerImageWhenSelectedJPEG == nil)
-//		{
-//			NSBitmapImageRep *imageRep = [NSBitmapImageRep imageRepWithData: [layerImage TIFFRepresentation]];
-//			NSDictionary *imageProps = [NSDictionary dictionaryWithObject:[NSNumber numberWithFloat:0.3] forKey:NSImageCompressionFactor];
-//	
-//			layerImageWhenSelectedJPEG = [[imageRep representationUsingType:NSJPEG2000FileType properties:imageProps] retain];	//NSJPEGFileType
-//		}
 		[coder encodeObject: layerImageJPEG];
-//		[coder encodeObject: layerImageWhenSelectedJPEG];
 	}
 	[coder encodeObject:textualBoxLine1];
 	[coder encodeObject:textualBoxLine2];
@@ -1106,7 +1238,7 @@ int spline( NSPoint *Pt, int tot, NSPoint **newPt, long **correspondingSegmentPt
 
 - (NSData*) data
 {
-	return [NSArchiver archivedDataWithRootObject: self];
+	return [NSKeyedArchiver archivedDataWithRootObject:self requiringSecureCoding:YES error:nil];
 }
 
 - (void) deleteTexture:(NSOpenGLContext*) c

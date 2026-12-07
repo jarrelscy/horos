@@ -96,8 +96,13 @@
 				format = @"%H";
             
             int useconds = 0;
-			if ([timeComponents count] > 1)
-				useconds = [[timeComponents objectAtIndex:1] intValue] * pow(10, 6 - [(NSString *)[timeComponents objectAtIndex:1] length]);
+			if ([timeComponents count] > 1) {
+				NSString *frac = [timeComponents objectAtIndex:1];
+				if ([frac length] > 6) frac = [frac substringToIndex:6];
+				double val = (double)[frac intValue] * pow(10.0, (double)(6 - (int)[frac length]));
+				if (isfinite(val) && val >= 0.0 && val <= 999999.0)
+					useconds = (int)val;
+			}
             
 			DCMCalendarDate *date = [[[DCMCalendarDate alloc] initWithString:firstComponent calendarFormat:format microseconds: useconds] autorelease];
 			
@@ -179,7 +184,9 @@
                 tz = [NSTimeZone timeZoneForSecondsFromGMT:(tzHours * 3600) + (tzMinutes * 60)];
             }
             
-            useconds = [usecondsString intValue] * pow(10, 6 - usecondsString.length);
+            NSString *fracStr = (usecondsString.length > 6) ? [usecondsString substringToIndex:6] : usecondsString;
+            double uval = (double)[fracStr intValue] * pow(10.0, (double)(6 - (int)fracStr.length));
+            useconds = (isfinite(uval) && uval >= 0.0 && uval <= 999999.0) ? (int)uval : 0;
         }
         
         DCMCalendarDate *date = [[[DCMCalendarDate alloc] initWithString:[timeComponents objectAtIndex:0] calendarFormat:format microseconds: useconds] autorelease];

@@ -524,7 +524,9 @@
 	int count = 0;
 	NSString *string = nil;
 	const char *chars = [vrString UTF8String];
-	int vr = chars[0]<<8 | chars[1];
+	if (chars == NULL || strlen(chars) < 2)
+		return [NSMutableArray array];
+	int vr = ((unsigned char)chars[0] << 8) | (unsigned char)chars[1];
 	if (length == 0)
 		values = [NSMutableArray array];
 	else if ([DCMValueRepresentation isAffectedBySpecificCharacterSet:vrString])

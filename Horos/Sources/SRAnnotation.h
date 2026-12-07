@@ -72,6 +72,9 @@ typedef char DSRDocument;
 
 + (NSString*) getImageRefSOPInstanceUID:(NSString*) path;
 + (NSString*) getReportFilenameFromSR:(NSString*) path;
++ (NSSet *)allowedROIClasses;
++ (NSArray *)secureUnarchiveROIsFromData:(NSData *)data;
++ (NSData *)secureArchiveROIs:(NSArray *)rois;
 
 - (id) initWithROIs:(NSArray *)ROIs  path:(NSString *)path forImage:(NSManagedObject*) im;
 - (id) initWithContentsOfFile:(NSString *)path;

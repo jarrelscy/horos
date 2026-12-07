@@ -219,7 +219,7 @@ DIMSE_getUser(
 				if (response->MessageIDBeingRespondedTo != msgId)
 				{
 				  char buf2[256];
-				  sprintf(buf2, "DIMSE: Unexpected Response MsgId: %d (expected: %d)", response->MessageIDBeingRespondedTo, msgId);
+				  snprintf(buf2, sizeof(buf2), "DIMSE: Unexpected Response MsgId: %d (expected: %d)", response->MessageIDBeingRespondedTo, msgId);
 				  return makeDcmnetCondition(DIMSEC_UNEXPECTEDRESPONSE, OF_error, buf2);
 				}
 				
@@ -274,7 +274,7 @@ DIMSE_getUser(
 			default:
 			{
 				char buf1[256];
-				sprintf(buf1, "DIMSE: Unexpected Response Command Field: 0x%x", (unsigned)rsp.CommandField);
+				snprintf(buf1, sizeof(buf1), "DIMSE: Unexpected Response Command Field: 0x%x", (unsigned)rsp.CommandField);
 				return makeDcmnetCondition(DIMSEC_UNEXPECTEDRESPONSE, OF_error, buf1);
 			}
 			
@@ -313,7 +313,7 @@ DIMSE_sendGetResponse(T_ASC_Association * assoc,
     /* copy over stuff from request */
     rsp.msg.CGetRSP.MessageIDBeingRespondedTo = request->MessageID;
     /* always send afected sop class uid */
-    strcpy(rsp.msg.CGetRSP.AffectedSOPClassUID, request->AffectedSOPClassUID);
+    strlcpy(rsp.msg.CGetRSP.AffectedSOPClassUID, request->AffectedSOPClassUID, sizeof(rsp.msg.CGetRSP.AffectedSOPClassUID));
     rsp.msg.CGetRSP.opts = O_GET_AFFECTEDSOPCLASSUID;
     
     switch (response->DimseStatus) {

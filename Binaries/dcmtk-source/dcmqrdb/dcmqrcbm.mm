@@ -384,7 +384,7 @@ getTransferSyntax(T_ASC_Association * assoc,
         /* all other transfer syntaxes are not supported; hence, set the error indicator variable */
         {
           char buf[256];
-          sprintf(buf, "DIMSE Unsupported transfer syntax: %s", ts);
+          snprintf(buf, sizeof(buf), "DIMSE Unsupported transfer syntax: %s", ts);
           OFCondition subCond = makeDcmnetCondition(DIMSEC_UNSUPPORTEDTRANSFERSYNTAX, OF_error, buf);
           cond = makeDcmnetSubCondition(DIMSEC_RECEIVEFAILED, OF_error, "DIMSE Failed to receive message", subCond);
         }
@@ -448,9 +448,9 @@ void DcmQueryRetrieveMoveContext::callbackHandler(
         }
 		
 		if (request->MoveDestination[0])
-			strcpy( currentDestinationMoveAET, request->MoveDestination);
+			strlcpy( currentDestinationMoveAET, request->MoveDestination, sizeof(currentDestinationMoveAET));
 		else
-			strcpy( currentDestinationMoveAET, "");
+			currentDestinationMoveAET[0] = '\0';
 			
         dbcond = dbHandle.startMoveRequest(
 	    request->AffectedSOPClassUID, requestIdentifiers, &dbStatus);
@@ -541,24 +541,27 @@ void DcmQueryRetrieveMoveContext::callbackHandler(
 
 void DcmQueryRetrieveMoveContext::addFailedUIDInstance(const char *sopInstance)
 {
-    int len;
+    if (sopInstance == NULL) return;
+    size_t sopLen = strlen(sopInstance);
 
     if (failedUIDs == NULL) {
-	if ((failedUIDs = (char*)malloc(DIC_UI_LEN+1)) == NULL) {
+	if ((failedUIDs = (char*)malloc(sopLen + 1)) == NULL) {
 	    DcmQueryRetrieveOptions::errmsg("malloc failure: addFailedUIDInstance");
 	    return;
 	}
-	strcpy(failedUIDs, sopInstance);
+	memcpy(failedUIDs, sopInstance, sopLen + 1);
     } else {
-	len = strlen(failedUIDs);
-	if ((failedUIDs = (char*)realloc(failedUIDs, 
-	    (len+strlen(sopInstance)+2))) == NULL) {
+	size_t len = strlen(failedUIDs);
+	size_t newCap = len + sopLen + 2;
+	char *tmp = (char*)realloc(failedUIDs, newCap);
+	if (tmp == NULL) {
 	    DcmQueryRetrieveOptions::errmsg("realloc failure: addFailedUIDInstance");
 	    return;
 	}
+	failedUIDs = tmp;
 	/* tag sopInstance onto end of old with '\' between */
-	strcat(failedUIDs, "\\");
-	strcat(failedUIDs, sopInstance);
+	strlcat(failedUIDs, "\\", newCap);
+	strlcat(failedUIDs, sopInstance, newCap);
     }
 }
 
@@ -604,12 +607,12 @@ OFCondition DcmQueryRetrieveMoveContext::performMoveSubOp(DIC_UI sopClass, DIC_U
     }
 
     req.MessageID = msgId;
-    strcpy(req.AffectedSOPClassUID, sopClass);
-    strcpy(req.AffectedSOPInstanceUID, sopInstance);
+    strlcpy(req.AffectedSOPClassUID, sopClass, sizeof(req.AffectedSOPClassUID));
+    strlcpy(req.AffectedSOPInstanceUID, sopInstance, sizeof(req.AffectedSOPInstanceUID));
     req.DataSetType = DIMSE_DATASET_PRESENT;
     req.Priority = priority;
     req.opts = (O_STORE_MOVEORIGINATORAETITLE | O_STORE_MOVEORIGINATORID);
-    strcpy(req.MoveOriginatorApplicationEntityTitle, origAETitle);
+    strlcpy(req.MoveOriginatorApplicationEntityTitle, origAETitle, sizeof(req.MoveOriginatorApplicationEntityTitle));
     req.MoveOriginatorID = origMsgId;
 
     if (options_.verbose_) {
@@ -673,7 +676,7 @@ OFCondition DcmQueryRetrieveMoveContext::buildSubAssociation(T_DIMSE_C_MoveRQ *r
     DIC_NODENAME localHostName;
     T_ASC_Parameters *params;
 
-    strcpy(dstAETitle, request->MoveDestination);
+    strlcpy(dstAETitle, request->MoveDestination, sizeof(dstAETitle));
 
     /*
      * We must map the destination AE Title into a host name and port
@@ -706,7 +709,7 @@ OFCondition DcmQueryRetrieveMoveContext::buildSubAssociation(T_DIMSE_C_MoveRQ *r
     if (cond.good())
 	{
 		gethostname(localHostName, sizeof(localHostName) - 1);
-		sprintf(dstHostNamePlusPort, "%s:%d", dstHostName, dstPortNumber);
+		snprintf(dstHostNamePlusPort, sizeof(dstHostNamePlusPort), "%s:%d", dstHostName, dstPortNumber);
 		ASC_setPresentationAddresses(params, localHostName, dstHostNamePlusPort);
 		ASC_setAPTitles(params, ourAETitle.c_str(), dstAETitle,NULL);
 	
@@ -815,7 +818,7 @@ void DcmQueryRetrieveMoveContext::moveNextImage(DcmQueryRetrieveDatabaseStatus *
 	T_ASC_PresentationContextID presId;
 	char outfname[ 4096];
 	
-	strcpy( outfname, "");
+	outfname[0] = '\0';
 	
 	presId = ASC_findAcceptedPresentationContextID(subAssoc, subImgSOPClass);
 	cond = getTransferSyntax(subAssoc, presId, &xferSyntax);
@@ -834,7 +837,7 @@ void DcmQueryRetrieveMoveContext::moveNextImage(DcmQueryRetrieveDatabaseStatus *
 		DcmXfer preferredXfer( xferSyntax);
 		OFBool status = YES;
 		
-		sprintf( outfname, "%s/QR-CMOVE-%d-%d.dcm", [[DicomDatabase activeLocalDatabase] tempDirPathC], seed++, getpid());
+		snprintf( outfname, sizeof(outfname), "%s/QR-CMOVE-%d-%d.dcm", [[DicomDatabase activeLocalDatabase] tempDirPathC], seed++, (int)getpid());
 		unlink( outfname);
 		
 		if (filexfer.isNotEncapsulated() && preferredXfer.isNotEncapsulated())
@@ -846,7 +849,7 @@ void DcmQueryRetrieveMoveContext::moveNextImage(DcmQueryRetrieveDatabaseStatus *
 			status = compressFileFormat(fileformat, subImgFileName, outfname, xferSyntax);
 			
 			if( status)
-				strcpy( subImgFileName, outfname);
+				strlcpy( subImgFileName, outfname, MAXPATHLEN + 1);
 		}
 		else if (filexfer.isEncapsulated() && preferredXfer.isEncapsulated())
 		{
@@ -862,7 +865,7 @@ void DcmQueryRetrieveMoveContext::moveNextImage(DcmQueryRetrieveDatabaseStatus *
 					status = compressFileFormat(fileformat, subImgFileName, outfname, xferSyntax);
 					
 					if( status)
-						strcpy( subImgFileName, outfname);
+						strlcpy( subImgFileName, outfname, MAXPATHLEN + 1);
 				}
                 else if( (filexfer.getXfer() == EXS_JPEGLSLossless && preferredXfer.getXfer() == EXS_JPEGLSLossy) ||
                         (filexfer.getXfer() == EXS_JPEGLSLossy && preferredXfer.getXfer() == EXS_JPEGLSLossless))
@@ -872,7 +875,7 @@ void DcmQueryRetrieveMoveContext::moveNextImage(DcmQueryRetrieveDatabaseStatus *
 					status = compressFileFormat(fileformat, subImgFileName, outfname, xferSyntax);
 					
 					if( status)
-						strcpy( subImgFileName, outfname);
+						strlcpy( subImgFileName, outfname, MAXPATHLEN + 1);
 				}
 				else
 				{
@@ -885,7 +888,7 @@ void DcmQueryRetrieveMoveContext::moveNextImage(DcmQueryRetrieveDatabaseStatus *
 					status = compressFileFormat(fileformatDecompress, subImgFileName, outfname, xferSyntax);
 					
 					if( status)
-						strcpy( subImgFileName, outfname);
+						strlcpy( subImgFileName, outfname, MAXPATHLEN + 1);
 				}
 			}
 			#endif
@@ -1032,7 +1035,8 @@ OFBool DcmQueryRetrieveMoveContext::mapMoveDestination(
 		}
 		
 		*dstPort = [port intValue];
-		strcpy(dstPeer, [hostname cStringUsingEncoding:NSISOLatin1StringEncoding]);
+		const char *hostCStr = [hostname cStringUsingEncoding:NSISOLatin1StringEncoding];
+		strlcpy(dstPeer, hostCStr ? hostCStr : "", sizeof(DIC_NODENAME));
 	}
 	else
 		return OFFalse;

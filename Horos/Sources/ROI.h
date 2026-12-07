@@ -85,7 +85,7 @@ enum
 *   tTAGT = 2 paralles lines and 1 perpendicular line
 */
 
-@interface ROI : NSObject <NSCoding, NSCopying>
+@interface ROI : NSObject <NSSecureCoding, NSCopying>
 {
 	NSRecursiveLock *roiLock;
 	

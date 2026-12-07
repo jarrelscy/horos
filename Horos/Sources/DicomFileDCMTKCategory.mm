@@ -1044,7 +1044,7 @@ extern NSRecursiveLock *PapyrusLock;
                     if( referencedSOPInstanceUID)
                         [dicomElements setObject: referencedSOPInstanceUID forKey: @"referencedSOPInstanceUID"];
                     
-                    int numberOfROIs = [[NSUnarchiver unarchiveObjectWithData: [SRAnnotation roiFromDICOM: filePath]] count];
+                    int numberOfROIs = (int)[[SRAnnotation secureUnarchiveROIsFromData: [SRAnnotation roiFromDICOM: filePath]] count];
                     [dicomElements setObject: [NSNumber numberWithInt: numberOfROIs] forKey: @"numberOfROIs"];
                 }
             }

@@ -809,14 +809,14 @@ int main(int argc, const char *argv[])
 				NSWindow *w = [[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1,1) styleMask:NSBorderlessWindowMask backing:NSBackingStoreNonretained defer:NO] autorelease];
 				[w setContentView:webView];
 				
-				WebPreferences *webPrefs = [WebPreferences standardPreferences];
+				WebPreferences *webPrefs = [[[WebPreferences alloc] initWithIdentifier:@"HorosSRPDFPrefs"] autorelease];
 				
 				[webPrefs setLoadsImagesAutomatically: YES];
-				[webPrefs setAllowsAnimatedImages: YES];
+				[webPrefs setAllowsAnimatedImages: NO];
 				[webPrefs setAllowsAnimatedImageLooping: NO];
 				[webPrefs setJavaEnabled: NO];
 				[webPrefs setPlugInsEnabled: NO];
-				[webPrefs setJavaScriptEnabled: YES];
+				[webPrefs setJavaScriptEnabled: NO];
 				[webPrefs setJavaScriptCanOpenWindowsAutomatically: NO];
 				[webPrefs setShouldPrintBackgrounds: YES];
 				

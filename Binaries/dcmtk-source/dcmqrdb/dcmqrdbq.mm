@@ -45,6 +45,7 @@
 #undef verify
 
 #include "osconfig.h"    /* make sure OS specific configuration is included first */
+#include "dcmqrsec.h"
 
 BEGIN_EXTERN_C
 #ifdef HAVE_SYS_STAT_H
@@ -367,42 +368,45 @@ OFCondition DcmQueryRetrieveOsiriXDatabaseHandle::updateLogEntry(DcmDataset *dat
 
 	if (dataset->findAndGetString (DCM_SpecificCharacterSet, scs, OFFalse).good() && scs != NULL)
 	{
-		strcpy( specificCharacterSet, scs);
+		strlcpy(specificCharacterSet, scs, sizeof(specificCharacterSet));
 	}
 	else
 	{
-		strcpy( specificCharacterSet, "ISO_IR 100");
+		strlcpy(specificCharacterSet, "ISO_IR 100", sizeof(specificCharacterSet));
 	}
 	
 	if (dataset->findAndGetString (DCM_PatientsName, pn, OFFalse).good() && pn != NULL)
 	{
-		strcpy( patientName, pn);
+		strlcpy(patientName, pn, sizeof(patientName));
 	}
 	else
 	{
-		strcpy( patientName, "");
+		patientName[0] = '\0';
 	}
 	
 	if (dataset->findAndGetString (DCM_StudyDescription, sd, OFFalse).good() && sd != NULL)
 	{
-		strcpy( studyDescription, sd);
+		strlcpy(studyDescription, sd, sizeof(studyDescription));
 	}
 	else
 	{
-		strcpy( studyDescription, "");
+		studyDescription[0] = '\0';
 	}
 	
 	if (dataset->findAndGetString (DCM_SeriesDescription, sss, OFFalse).good() && sss != NULL)
 	{
-		strcat( studyDescription, " ");
-		strcat( studyDescription, sss);
+		strlcat(studyDescription, " ", sizeof(studyDescription));
+		strlcat(studyDescription, sss, sizeof(studyDescription));
 	}
 	
 	if (dataset->findAndGetString (DCM_SeriesInstanceUID, sss, OFFalse).good() && sss != NULL)
 	{
-		strcpy( seriesUID, sss);
+		strlcpy(seriesUID, sss, sizeof(seriesUID));
 	}
-	else strcpy( seriesUID, patientName);
+	else
+	{
+		strlcpy(seriesUID, patientName, sizeof(seriesUID));
+	}
 	
 	if( handle->logDictionary == nil)
 	{
@@ -501,30 +505,43 @@ OFCondition DcmQueryRetrieveOsiriXDatabaseHandle::startFindRequest(
         if (elem.XTag == DCM_QueryRetrieveLevel || DB_TagSupported(elem.XTag))
 		{
             elem.ValueLength = dcelem->getLength();
-            if (elem.ValueLength == 0)
+            if (elem.ValueLength == 0 || elem.ValueLength == DCM_UndefinedLength)
 			{
                 elem.PValueField = NULL ;
+                elem.ValueLength = 0;
             }
-			else if ((elem.PValueField = (char*)malloc((size_t)(elem.ValueLength+1))) == NULL)
+			else
 			{
-                status->setStatus(STATUS_FIND_Refused_OutOfResources);
-                return (DcmQROsiriXDatabaseError) ;
-            } else {
                 /* only char string type tags are supported at the moment */
                 char *s = NULL;
-                dcelem->getString(s);
-                strcpy(elem.PValueField, s);
+                OFCondition strCond = dcelem->getString(s);
+                if (strCond.bad() || s == NULL)
+                {
+                    elem.PValueField = NULL;
+                    elem.ValueLength = 0;
+                }
+                else
+                {
+                    size_t slen = strlen(s);
+                    elem.PValueField = (char*)malloc(slen + 1);
+                    if (elem.PValueField == NULL)
+                    {
+                        status->setStatus(STATUS_FIND_Refused_OutOfResources);
+                        return (DcmQROsiriXDatabaseError) ;
+                    }
+                    memcpy(elem.PValueField, s, slen + 1);
+                    elem.ValueLength = (Uint32)slen;
+                }
             }
             /** If element is the Query Level, store it in handle
              */
 
-            if (elem. XTag == DCM_QueryRetrieveLevel)
+            if (elem. XTag == DCM_QueryRetrieveLevel && elem.PValueField != NULL)
 			{
                 char *pc ;
                 char level [50] ;
 
-                strncpy(level, (char*)elem.PValueField,
-                        (elem.ValueLength<50)? (size_t)(elem.ValueLength) : 49) ;
+                strlcpy(level, (const char*)elem.PValueField, sizeof(level));
 
                 /*** Skip this two lines if you want strict comparison
                 **/
@@ -925,8 +942,15 @@ OFCondition DcmQueryRetrieveOsiriXDatabaseHandle::nextMoveResponse(
 			{
 				if( SOPClassUID != 0L && sopclass != 0L && SOPInstanceUID != 0L && sopinstance != 0L)
 				{
-					strcpy (SOPClassUID, (char *) sopclass) ;
-					strcpy (SOPInstanceUID, (char *) sopinstance) ;
+					if (!dcmqr_is_valid_uid(sopclass) || !dcmqr_is_valid_uid(sopinstance))
+					{
+						cond = EC_IllegalParameter;
+					}
+					else
+					{
+						strlcpy(SOPClassUID, sopclass, DIC_UI_LEN + 1);
+						strlcpy(SOPInstanceUID, sopinstance, DIC_UI_LEN + 1);
+					}
 				}
 				else cond = EC_IllegalParameter;
 			}
@@ -983,26 +1007,35 @@ OFCondition DcmQueryRetrieveOsiriXDatabaseHandle::startMoveRequest(
         elem.XTag = dcelem->getTag().getXTag();
         if (elem.XTag == DCM_QueryRetrieveLevel || DB_TagSupported(elem.XTag)) {
             elem.ValueLength = dcelem->getLength();
-            if (elem.ValueLength == 0) {
+            if (elem.ValueLength == 0 || elem.ValueLength == DCM_UndefinedLength) {
                 elem.PValueField = NULL ;
-            } else if ((elem.PValueField = (char*)malloc((size_t)(elem.ValueLength+1))) == NULL) {
-                status->setStatus(STATUS_FIND_Refused_OutOfResources);
-                return (DcmQROsiriXDatabaseError) ;
+                elem.ValueLength = 0;
             } else {
                 /* only char string type tags are supported at the moment */
                 char *s = NULL;
-                dcelem->getString(s);
-                strcpy(elem.PValueField, s);
+                OFCondition strCond = dcelem->getString(s);
+                if (strCond.bad() || s == NULL) {
+                    elem.PValueField = NULL;
+                    elem.ValueLength = 0;
+                } else {
+                    size_t slen = strlen(s);
+                    elem.PValueField = (char*)malloc(slen + 1);
+                    if (elem.PValueField == NULL) {
+                        status->setStatus(STATUS_MOVE_Failed_UnableToProcess);
+                        return (DcmQROsiriXDatabaseError) ;
+                    }
+                    memcpy(elem.PValueField, s, slen + 1);
+                    elem.ValueLength = (Uint32)slen;
+                }
             }
             /** If element is the Query Level, store it in handle
              */
 
-            if (elem. XTag == DCM_QueryRetrieveLevel) {
+            if (elem. XTag == DCM_QueryRetrieveLevel && elem.PValueField != NULL) {
                 char *pc ;
                 char level [50] ;
 
-                strncpy(level, (char*)elem.PValueField,
-                        (elem.ValueLength<50)? (size_t)(elem.ValueLength) : 49) ;
+                strlcpy(level, (const char*)elem.PValueField, sizeof(level));
 
                 /*** Skip this two lines if you want strict comparison
                 **/
@@ -1220,26 +1253,44 @@ DcmQueryRetrieveOsiriXDatabaseHandle::~DcmQueryRetrieveOsiriXDatabaseHandle()
 
 OFCondition DcmQueryRetrieveOsiriXDatabaseHandle::makeNewStoreFileName(
                 const char      *SOPClassUID,
-                const char      * /* SOPInstanceUID */ ,
+                const char      *SOPInstanceUID,
                 char            *newImageFileName)
-{	
+{
+    newImageFileName[0] = '\0'; // return empty string in case of error
+    if (!dcmqr_is_valid_uid(SOPClassUID) || !dcmqr_is_valid_uid(SOPInstanceUID))
+    {
+        return DcmQROsiriXDatabaseError;
+    }
+
     OFString filename;
-    char prefix[12];
+    char prefix[64];
 
     const char *m = dcmSOPClassUIDToModality(SOPClassUID);
     if (m == NULL) m = "XX";
-    sprintf(prefix, "%s_%d_", m, getpid());	// getpid is very important, to be sure that this filename is UNIQUE, if multiple associations are currently running
+    int n = snprintf(prefix, sizeof(prefix), "%s_%d_", m, (int)getpid());	// getpid is very important, to be sure that this filename is UNIQUE, if multiple associations are currently running
+    if (n < 0 || (size_t)n >= sizeof(prefix))
+    {
+        return DcmQROsiriXDatabaseError;
+    }
 	
 	seed++;
 	
 	unsigned seedvalue = seed;
-    newImageFileName[0] = 0; // return empty string in case of error
+    const char *tempDir = [[DicomDatabase activeLocalDatabase] tempDirPathC];
+    if (tempDir == NULL || tempDir[0] == '\0')
+    {
+        return DcmQROsiriXDatabaseError;
+    }
 	
-	if (! fnamecreator.makeFilename(seedvalue, [[DicomDatabase activeLocalDatabase] tempDirPathC], prefix, ".dcm", filename))
+	if (! fnamecreator.makeFilename(seedvalue, tempDir, prefix, ".dcm", filename))
 	{
 		return DcmQROsiriXDatabaseError;
 	}
-    strcpy(newImageFileName, filename.c_str());
+    if (!dcmqr_is_path_within_dir(filename.c_str(), tempDir) || filename.size() >= MAXPATHLEN)
+    {
+        return DcmQROsiriXDatabaseError;
+    }
+    strlcpy(newImageFileName, filename.c_str(), MAXPATHLEN + 1);
 	
 	return EC_Normal;
 }
@@ -1286,7 +1337,7 @@ void DcmQueryRetrieveOsiriXDatabaseHandle::dbdebug(int level, const char* format
     if (level <= debugLevel) {
         CERR << "DB:";
         va_start(ap, format);
-        vsprintf(buf, format, ap);
+        vsnprintf(buf, sizeof(buf), format, ap);
         va_end(ap);
         CERR << buf << endl;
     }

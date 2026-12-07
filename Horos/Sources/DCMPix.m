@@ -1341,6 +1341,18 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
 @end
 
 
+static inline BOOL dcmpix_safe_pixel_bytes(long width, long height, size_t elemSize, size_t extraBytes, size_t *outBytes)
+{
+    if (width <= 0 || height <= 0 || elemSize == 0) return NO;
+    size_t pixels = 0, bytes = 0, total = 0;
+    if (__builtin_mul_overflow((size_t)width, (size_t)height, &pixels)) return NO;
+    if (__builtin_mul_overflow(pixels, elemSize, &bytes)) return NO;
+    if (__builtin_add_overflow(bytes, extraBytes, &total)) return NO;
+    if (total > (4ULL * 1024ULL * 1024ULL * 1024ULL)) return NO;
+    *outBytes = total;
+    return YES;
+}
+
 @implementation DCMPix
 
 @synthesize countstackMean, stackDirection, needToCompute8bitRepresentation, subtractedfImage, modalityString;
@@ -3536,8 +3548,12 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
                 case 7:		// ARGB
                     isRGB = YES;
                 case 32:	// FLOAT
-                    fImage = malloc(width*height*sizeof(float));
-                    long i;
+                {
+                    size_t allocBytes = 0;
+                    if (dcmpix_safe_pixel_bytes(width, height, sizeof(float), 0, &allocBytes))
+                        fImage = malloc(allocBytes);
+                    else
+                        fImage = NULL;
                     
                     if( fImage)
                     {
@@ -3545,20 +3561,25 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
                         {
                             if( xDim != width)
                             {
-                                //	NSLog(@"Allocate a new fImage");
-                                for( i =0; i < height; i++)
+                                for( size_t row = 0; row < (size_t)height; row++)
                                 {
-                                    memcpy( fImage + i*width, im + i*xDim, width*sizeof(float));
+                                    memcpy( fImage + row * (size_t)width, im + row * (size_t)xDim, (size_t)width * sizeof(float));
                                 }
                             }
-                            else memcpy( fImage, im, width*height*sizeof(float));
+                            else memcpy( fImage, im, allocBytes);
                         }
                     }
                     else N2LogStackTrace( @"*** Not enough memory - malloc failed");
+                }
                     break;
                     
                 case 8:		// RGBA -> argb
-                    fImage = malloc(width*height*4);
+                {
+                    size_t allocBytes = 0;
+                    if (dcmpix_safe_pixel_bytes(width, height, 4, 0, &allocBytes))
+                        fImage = malloc(allocBytes);
+                    else
+                        fImage = NULL;
                     
                     if( fImage)
                     {
@@ -3566,16 +3587,17 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
                         {
                             unsigned char *src = (unsigned char*) im, *dst = (unsigned char*) fImage;
                             
-                            for( i =0; i < height*width*4; i+= 4)
+                            for( size_t idx = 0; idx < allocBytes; idx += 4)
                             {
-                                dst[ i] = src[ i+3];
-                                dst[ i+1] = src[ i];
-                                dst[ i+2] = src[ i+1];
-                                dst[ i+3] = src[ i+2];
+                                dst[ idx] = src[ idx+3];
+                                dst[ idx+1] = src[ idx];
+                                dst[ idx+2] = src[ idx+1];
+                                dst[ idx+3] = src[ idx+2];
                             }
                         }
                     }
                     else N2LogStackTrace( @"*** Not enough memory - malloc failed");
+                }
                     
                     isRGB = YES;
                     break;
@@ -4731,51 +4753,62 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
     
     [iContext save: nil];
     
-    if( TIF_CZ_LSMINFO)
+    if( TIF_CZ_LSMINFO && fp != NULL)
     {
-        fseek(fp, TIF_CZ_LSMINFO + 8, SEEK_SET);
+        off_t lsmFileSize = 0;
+        if (fseeko(fp, 0, SEEK_END) != 0 || (lsmFileSize = ftello(fp)) <= 0 ||
+            TIF_CZ_LSMINFO < 0 || (off_t)TIF_CZ_LSMINFO + 90 > lsmFileSize)
+        {
+            fclose(fp);
+            return;
+        }
+        fseeko(fp, (off_t)TIF_CZ_LSMINFO + 8, SEEK_SET);
         
-        int	DIMENSION_X, DIMENSION_Y, DIMENSION_Z, NUMBER_OF_CHANNELS, TIMESTACKSIZE, DATATYPE;
-        short   SCANTYPE;
+        int	DIMENSION_X = 0, DIMENSION_Y = 0, DIMENSION_Z = 0, NUMBER_OF_CHANNELS = 0, TIMESTACKSIZE = 0, DATATYPE = 0;
+        short   SCANTYPE = 0;
         double   VOXELSIZE_X, VOXELSIZE_Y, VOXELSIZE_Z;
         
-        fread( &DIMENSION_X, 4, 1, fp);		DIMENSION_X = EndianU32_LtoN( DIMENSION_X);
-        fread( &DIMENSION_Y, 4, 1, fp);		DIMENSION_Y = EndianU32_LtoN( DIMENSION_Y);
-        fread( &DIMENSION_Z, 4, 1, fp);		DIMENSION_Z = EndianU32_LtoN( DIMENSION_Z);
-        
-        fread( &NUMBER_OF_CHANNELS, 4, 1, fp);		NUMBER_OF_CHANNELS = EndianU32_LtoN( NUMBER_OF_CHANNELS);
-        //GJ:
-        //NSLog(@"LoadLSM: Number of Channels %d",NUMBER_OF_CHANNELS);
-        fread( &TIMESTACKSIZE, 4, 1, fp);			TIMESTACKSIZE = EndianU32_LtoN( TIMESTACKSIZE);
-        
-        fread( &DATATYPE, 4, 1, fp);			DATATYPE = EndianU32_LtoN( DATATYPE);
-        
-        fseek(fp, TIF_CZ_LSMINFO + 88, SEEK_SET);
-        fread( &SCANTYPE, 2, 1, fp);			SCANTYPE = EndianU16_LtoN( SCANTYPE);
-        
-        //		switch (SCANTYPE) {
-        //			case 3:
-        //				NoOfFrames = TIMESTACKSIZE;
-        //				break;
-        //			case 4:
-        //				NoOfFrames = TIMESTACKSIZE;
-        //				break;
-        //			case 6:
-        //				NoOfFrames = TIMESTACKSIZE * DIMENSION_Z;
-        //				break;
-        //			default:
-        //				NoOfFrames = DIMENSION_Z;
-        //				break;
-        //		}
+        if (fread( &DIMENSION_X, 4, 1, fp) != 1) { fclose(fp); return; }
+        DIMENSION_X = EndianU32_LtoN( DIMENSION_X);
+        if (fread( &DIMENSION_Y, 4, 1, fp) != 1) { fclose(fp); return; }
+        DIMENSION_Y = EndianU32_LtoN( DIMENSION_Y);
+        if (fread( &DIMENSION_Z, 4, 1, fp) != 1) { fclose(fp); return; }
+        DIMENSION_Z = EndianU32_LtoN( DIMENSION_Z);
+        if (fread( &NUMBER_OF_CHANNELS, 4, 1, fp) != 1) { fclose(fp); return; }
+        NUMBER_OF_CHANNELS = EndianU32_LtoN( NUMBER_OF_CHANNELS);
+        if (fread( &TIMESTACKSIZE, 4, 1, fp) != 1) { fclose(fp); return; }
+        TIMESTACKSIZE = EndianU32_LtoN( TIMESTACKSIZE);
+        if (fread( &DATATYPE, 4, 1, fp) != 1) { fclose(fp); return; }
+        DATATYPE = EndianU32_LtoN( DATATYPE);
+
+        if (fseeko(fp, (off_t)TIF_CZ_LSMINFO + 88, SEEK_SET) != 0 || fread( &SCANTYPE, 2, 1, fp) != 1)
+        {
+            fclose(fp);
+            return;
+        }
+        SCANTYPE = EndianU16_LtoN( SCANTYPE);
+
+        size_t lsmPixels = 0, lsmFBytes = 0, lsmOBytes = 0;
+        if (!dcmpix_safe_pixel_bytes(width, height, 1, 0, &lsmPixels) ||
+            !dcmpix_safe_pixel_bytes(width, height, sizeof(float), 100, &lsmFBytes) ||
+            !dcmpix_safe_pixel_bytes(width, height, 2, 0, &lsmOBytes))
+        {
+            fclose(fp);
+            return;
+        }
         
         if( fExternalOwnedImage) fImage = fExternalOwnedImage;
-        else fImage = malloc(width*height*sizeof(float) + 100);
+        else fImage = malloc(lsmFBytes);
+        if (!fImage) { fclose(fp); return; }
         
-        int numPixels = (int)(height * width);
+        size_t numPixels = lsmPixels;
         
-        // GJ: Move to correct location for image data
-        fseek(fp, imageDataOffsetForThisFrame, SEEK_SET);
-        // Then read data according to datatype
+        if (imageDataOffsetForThisFrame < 0 || (off_t)imageDataOffsetForThisFrame > lsmFileSize)
+        {
+            fclose(fp);
+            return;
+        }
+        fseeko(fp, (off_t)imageDataOffsetForThisFrame, SEEK_SET);
         
         short *oImage = nil;
         
@@ -4783,31 +4816,26 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
         {
             default:
             case 1:		// 8 bit image data
-                oImage = malloc( numPixels * 2);
-                unsigned char   *eightBitData;
-                eightBitData = malloc(numPixels);
-                /* 040609 GJ: rationalised this
-                 if( LENGTH2 == 1)  // Single channel image
-                 {
-                 fseek(fp, TIF_STRIPOFFSETS + frameNo * ((numPixels* NUMBER_OF_CHANNELS) +thumbnailDataSize), SEEK_SET);
-                 fread( eightBitData, numPixels, 1 ,fp);
-                 } else {
-                 // multi channel image
-                 fseek(fp, TIF_STRIPOFFSETS_ARRAY[serieNo] + frameNo * ((numPixels* NUMBER_OF_CHANNELS) +thumbnailDataSize), SEEK_SET);
-                 fread( eightBitData, numPixels, 1 ,fp);
-                 }
-                 */
-                fseek(fp, imageDataOffsetForThisFrame, SEEK_SET);
-                fread( eightBitData, numPixels, 1 ,fp);
-                
-                // Test
-                //NSData  *outData = [NSData dataWithBytes: eightBitData+4 length : numPixels];
-                //[outData writeToFile:@"out" atomically:YES];
-                
-                // Now copy the pixels from the temporary 8 bit array
-                // to the 16 bit "oImage"
-                i = numPixels;
-                while( i-- > 0) oImage[i] = eightBitData[ i];
+                if ((off_t)numPixels > lsmFileSize - (off_t)imageDataOffsetForThisFrame)
+                {
+                    fclose(fp);
+                    return;
+                }
+                oImage = (short *)calloc(1, lsmOBytes);
+                unsigned char *eightBitData = (unsigned char *)malloc(numPixels);
+                if (!oImage || !eightBitData)
+                {
+                    free(oImage);
+                    free(eightBitData);
+                    fclose(fp);
+                    return;
+                }
+                fseeko(fp, (off_t)imageDataOffsetForThisFrame, SEEK_SET);
+                if (fread( eightBitData, 1, numPixels, fp) == numPixels)
+                {
+                    for (size_t idx = 0; idx < numPixels; ++idx)
+                        oImage[idx] = eightBitData[idx];
+                }
                 free( eightBitData);
                 
                 if( TIF_COMPRESSION)
@@ -5303,7 +5331,7 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
                 NSData *data = [SRAnnotation roiFromDICOM: str];
                 if( data)
                 {
-                    NSMutableArray *array = [NSUnarchiver unarchiveObjectWithData: data];
+                    NSArray *array = [SRAnnotation secureUnarchiveROIsFromData: data];
                     if( array)
                         [roiArray[ i] addObjectsFromArray: array];
                 }
@@ -5941,9 +5969,11 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
         
         @try
         {
-            [[NSFileManager defaultManager] confirmDirectoryAtPath:@"/tmp/dicomsr_osirix/"];
+            NSString *srTempDir = [DicomFile secureSRTempDirectory];
+            if (srTempDir == nil)
+                return NO;
             
-            NSString *htmlpath = [[@"/tmp/dicomsr_osirix/" stringByAppendingPathComponent:self.srcFile.lastPathComponent] stringByAppendingPathExtension: @"xml"];
+            NSString *htmlpath = [[srTempDir stringByAppendingPathComponent:self.srcFile.lastPathComponent] stringByAppendingPathExtension: @"xml"];
             
             if( [[NSFileManager defaultManager] fileExistsAtPath: htmlpath] == NO)
             {
@@ -6561,50 +6591,55 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
             
             if (isRGB == YES)
             {
-                unsigned char   *ptr, *tmpImage;
-                int loop = (int) height * (int) width;
-                tmpImage = malloc (loop * 4L);
-                ptr = tmpImage;
+                size_t pixelCount = 0, rgbaBytes = 0, rgb16Bytes = 0, rgb8Bytes = 0;
+                if (!dcmpix_safe_pixel_bytes(width, height, 1, 0, &pixelCount) ||
+                    !dcmpix_safe_pixel_bytes(width, height, 4, 0, &rgbaBytes) ||
+                    !dcmpix_safe_pixel_bytes(width, height, 6, 0, &rgb16Bytes) ||
+                    !dcmpix_safe_pixel_bytes(width, height, 3, 0, &rgb8Bytes))
+                {
+                    free(oImage);
+                    return NO;
+                }
+                unsigned char *tmpImage = (unsigned char *)calloc(1, rgbaBytes);
+                if (!tmpImage)
+                {
+                    free(oImage);
+                    return NO;
+                }
+                unsigned char *ptr = tmpImage;
+                size_t loop = pixelCount;
                 
                 if( bitsAllocated > 8)
                 {
-                    if( [pixData length] < height*width*2*3)
+                    if( [pixData length] < rgb16Bytes)
                     {
                         NSLog( @"************* [pixData length] < height*width*2*3");
-                        loop = [pixData length]/6;
+                        loop = [pixData length] / 6;
                     }
-                    
-                    // RGB_FFF
-                    unsigned short   *bufPtr;
-                    bufPtr = (unsigned short*) oImage;
+                    unsigned short *bufPtr = (unsigned short*) oImage;
                     while( loop-- > 0)
-                    {		//unsigned short=16 bit, then I suppose A should be 65535
-                        *ptr++	= 255;			//ptr++;
-                        *ptr++	= *bufPtr++;		//ptr++;  bufPtr++;
-                        *ptr++	= *bufPtr++;		//ptr++;  bufPtr++;
-                        *ptr++	= *bufPtr++;		//ptr++;  bufPtr++;
+                    {
+                        *ptr++ = 255;
+                        *ptr++ = (unsigned char)*bufPtr++;
+                        *ptr++ = (unsigned char)*bufPtr++;
+                        *ptr++ = (unsigned char)*bufPtr++;
                     }
                 }
                 else
                 {
-                    if( [pixData length] < height*width*3)
+                    if( [pixData length] < rgb8Bytes)
                     {
                         NSLog( @"************* [pixData length] < height*width*3");
-                        loop = [pixData length]/3;
+                        loop = [pixData length] / 3;
                     }
-                    
-                    // RGB_888
-                    unsigned char   *bufPtr;
-                    bufPtr = (unsigned char*) oImage;
-                    
+                    unsigned char *bufPtr = (unsigned char*) oImage;
                     while( loop-- > 0)
                     {
-                        *ptr++	= 255;			//ptr++;
-                        *ptr++	= *bufPtr++;		//ptr++;  bufPtr++;
-                        *ptr++	= *bufPtr++;		//ptr++;  bufPtr++;
-                        *ptr++	= *bufPtr++;		//ptr++;  bufPtr++;
+                        *ptr++ = 255;
+                        *ptr++ = *bufPtr++;
+                        *ptr++ = *bufPtr++;
+                        *ptr++ = *bufPtr++;
                     }
-                    
                 }
                 free(oImage);
                 oImage = (short*) tmpImage;
@@ -6634,32 +6669,30 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
                 
                 if( bitsAllocated == 8)
                 {
-                    // Planar 8
-                    //-> 16 bits image
-                    unsigned char   *bufPtr;
-                    short			*ptr, *tmpImage;
-                    int			loop, totSize;
-                    
-                    totSize = (int) ((int) height * (int) width * 2L);
-                    tmpImage = malloc( totSize);
-                    
-                    bufPtr = (unsigned char*) oImage;
-                    ptr    = tmpImage;
-                    
-                    loop = totSize/2;
-                    
-                    if( [pixData length] < loop)
+                    size_t pixelCount = 0, totBytes = 0;
+                    if (!dcmpix_safe_pixel_bytes(width, height, 1, 0, &pixelCount) ||
+                        !dcmpix_safe_pixel_bytes(width, height, 2, 0, &totBytes))
                     {
-                        NSLog( @"************* [pixData length] < height * width");
-                        loop = [pixData length];
+                        free(oImage);
+                        return NO;
                     }
-                    
+                    short *tmpImage = (short *)calloc(1, totBytes);
+                    if (!tmpImage)
+                    {
+                        free(oImage);
+                        return NO;
+                    }
+                    unsigned char *bufPtr = (unsigned char*) oImage;
+                    short *ptr = tmpImage;
+                    size_t loop = ([pixData length] < pixelCount) ? [pixData length] : pixelCount;
+                    if ([pixData length] < pixelCount)
+                        NSLog( @"************* [pixData length] < height * width");
                     while( loop-- > 0)
                     {
                         *ptr++ = *bufPtr++;
                     }
                     free(oImage);
-                    oImage =  (short*) tmpImage;
+                    oImage = (short*) tmpImage;
                 }
             }
             
@@ -6755,31 +6788,40 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
                     
                     src16.data = oImage;
                     
+                    size_t fBytes = 0, src16Bytes = 0, pixelCount16 = 0;
+                    if (!dcmpix_safe_pixel_bytes(width, height, sizeof(float), 100, &fBytes) ||
+                        !dcmpix_safe_pixel_bytes(width, height, 2, 0, &src16Bytes) ||
+                        !dcmpix_safe_pixel_bytes(width, height, 1, 0, &pixelCount16))
+                    {
+                        free(oImage);
+                        oImage = nil;
+                        return NO;
+                    }
                     if( fExternalOwnedImage)
                         fImage = fExternalOwnedImage;
                     else
-                        fImage = malloc(width*height*sizeof(float) + 100);
+                        fImage = malloc(fBytes);
                     
                     dstf.data = fImage;
                     
                     if( dstf.data)
                     {
-                        if( bitsAllocated == 16 && [pixData length] < height*width*2)
+                        if( bitsAllocated == 16 && [pixData length] < src16Bytes)
                         {
                             NSLog( @"************* [pixData length] < height * width");
                             
-                            if( [pixData length] == height*width) // 8 bits??
+                            if( [pixData length] == pixelCount16) // 8 bits??
                             {
                                 NSLog( @"************* [[pixData length] == height*width : 8 bits? but declared as 16 bits...");
                                 
-                                unsigned long x = height * width;
+                                size_t x = pixelCount16;
                                 float *tDestF = (float*) dstf.data;
                                 unsigned char *oChar = (unsigned char*) oImage;
                                 while( x-- > 0)
                                     *tDestF++ = *oChar++;
                             }
                             else
-                                memset( dstf.data, 0, width*height*sizeof(float));
+                                memset( dstf.data, 0, pixelCount16 * sizeof(float));
                         }
                         else
                         {
@@ -7313,6 +7355,8 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
                     BOOL			swapByteOrder = NO;
                     
                     NIfTI = (nifti_1_header *) nifti_read_header([self.srcFile UTF8String], nil, 0);
+                    if (NIfTI == NULL)
+                        return NO;
                     
                     // Verify that this file should be treated as a NIfTI file.  If magic is not set to anything, we must assume it is analyze.
                     if( (NIfTI->magic[0] == 'n')                           &&
@@ -7322,14 +7366,25 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
                     {
                         width = NIfTI->dim[ 1];
                         height = NIfTI->dim[ 2];
+                        size_t niftiPixels = 0, niftiOBytes = 0;
+                        if (width <= 0 || height <= 0 || frameNo < 0 ||
+                            !dcmpix_safe_pixel_bytes(width, height, 1, 0, &niftiPixels) ||
+                            !dcmpix_safe_pixel_bytes(width, height, 2, 0, &niftiOBytes))
+                        {
+                            free(NIfTI);
+                            return NO;
+                        }
                         
                         pixelSpacingX = NIfTI->pixdim[ 1];
                         pixelSpacingY = NIfTI->pixdim[ 2];
                         sliceThickness = sliceInterval = NIfTI->pixdim[ 3];
                         
-                        totSize = height * width * 2;
-                        //NSLog(@"totSize:  %d", totSize);
-                        oImage = malloc( totSize);
+                        oImage = malloc(niftiOBytes);
+                        if (!oImage)
+                        {
+                            free(NIfTI);
+                            return NO;
+                        }
                         
                         // Transformation matrix
                         short qform_code = NIfTI->qform_code;
@@ -7337,6 +7392,13 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
                         
                         // Read img file or read nii file after vox_offset
                         nifti_imagedata = nifti_image_read([self.srcFile UTF8String], 1);
+                        if (nifti_imagedata == NULL)
+                        {
+                            free(oImage);
+                            oImage = nil;
+                            free(NIfTI);
+                            return NO;
+                        }
                         
                         if( (NIfTI->magic[0] == 'n')    &&
                            (NIfTI->magic[1] == 'i')	&&
@@ -7348,116 +7410,146 @@ void erase_outside_circle(char *buf, int width, int height, int cx, int cy, int 
                         }
                         else
                         {
-                            // Header and image file are together.
-                            fileData = [[NSData alloc] initWithBytesNoCopy:nifti_imagedata->data length:(nifti_imagedata->nvox * nifti_imagedata->nbyper)];
+                            size_t niiBytes = 0;
+                            if (nifti_imagedata->data == NULL || nifti_imagedata->nbyper <= 0 ||
+                                __builtin_mul_overflow((size_t)nifti_imagedata->nvox, (size_t)nifti_imagedata->nbyper, &niiBytes))
+                            {
+                                nifti_image_free(nifti_imagedata);
+                                free(oImage);
+                                oImage = nil;
+                                free(NIfTI);
+                                return NO;
+                            }
+                            fileData = [[NSData alloc] initWithBytesNoCopy:nifti_imagedata->data length:niiBytes];
+                        }
+
+                        if (fileData == nil)
+                        {
+                            nifti_image_free(nifti_imagedata);
+                            free(oImage);
+                            oImage = nil;
+                            free(NIfTI);
+                            return NO;
                         }
                         
-                        // This "datatype" portion is taken from the analyze code.
                         short datatype = NIfTI->datatype;
                         
                         switch( datatype)
                         {
                             case 2:
                             {
-                                unsigned char *bufPtr;
-                                short *ptr;
-                                long loop;
-                                
-                                bufPtr = (unsigned char*) [fileData bytes]+ frameNo*(height * width);
-                                ptr = oImage;
-                                
-                                loop = height * width;
-                                while( loop-- > 0)
+                                size_t frameOffset = 0, frameEnd = 0;
+                                if (__builtin_mul_overflow((size_t)frameNo, niftiPixels, &frameOffset) ||
+                                    __builtin_add_overflow(frameOffset, niftiPixels, &frameEnd) ||
+                                    frameEnd > [fileData length])
                                 {
-                                    *ptr++ = *bufPtr++;
+                                    free(oImage); oImage = nil;
+                                    return NO;
                                 }
-                                //NSLog(@"Loop is done for frame number %i \n", (int) frameNo);
+                                const unsigned char *bufPtr = (const unsigned char *)[fileData bytes] + frameOffset;
+                                short *ptr = oImage;
+                                for (size_t idx = 0; idx < niftiPixels; ++idx)
+                                    ptr[idx] = bufPtr[idx];
                             }
                                 break;
                                 
                             case 4:
-                                memcpy( oImage, [fileData bytes] + frameNo*(height * width * 2), height * width * 2);
+                            {
+                                size_t frameBytes = 0, frameOffset = 0, frameEnd = 0;
+                                if (__builtin_mul_overflow(niftiPixels, (size_t)2, &frameBytes) ||
+                                    __builtin_mul_overflow((size_t)frameNo, frameBytes, &frameOffset) ||
+                                    __builtin_add_overflow(frameOffset, frameBytes, &frameEnd) ||
+                                    frameEnd > [fileData length])
+                                {
+                                    free(oImage); oImage = nil;
+                                    return NO;
+                                }
+                                memcpy(oImage, (const unsigned char *)[fileData bytes] + frameOffset, frameBytes);
                                 if( swapByteOrder)
                                 {
-                                    long loop;
                                     short *ptr = oImage;
-                                    
-                                    loop = height * width;
-                                    while( loop-- > 0)
-                                    {
-                                        *ptr = Endian16_Swap( *ptr);
-                                        ptr++;
-                                    }
+                                    for (size_t idx = 0; idx < niftiPixels; ++idx)
+                                        ptr[idx] = Endian16_Swap(ptr[idx]);
                                 }
+                            }
                                 break;
                                 
                             case 8:
                             {
-                                unsigned int *bufPtr;
-                                short *ptr;
-                                long loop;
-                                
-                                bufPtr = (unsigned int*) [fileData bytes];
-                                bufPtr += frameNo * (height * width);
-                                ptr    = oImage;
-                                
-                                loop = height * width;
-                                while( loop-- > 0)
+                                size_t frameBytes = 0, frameOffset = 0, frameEnd = 0;
+                                if (__builtin_mul_overflow(niftiPixels, (size_t)4, &frameBytes) ||
+                                    __builtin_mul_overflow((size_t)frameNo, frameBytes, &frameOffset) ||
+                                    __builtin_add_overflow(frameOffset, frameBytes, &frameEnd) ||
+                                    frameEnd > [fileData length])
                                 {
-                                    
-                                    if( swapByteOrder)  *ptr++ = Endian32_Swap( *bufPtr++);
-                                    else *ptr++ = *bufPtr++;
+                                    free(oImage); oImage = nil;
+                                    return NO;
+                                }
+                                const unsigned int *bufPtr = (const unsigned int *)((const unsigned char *)[fileData bytes] + frameOffset);
+                                short *ptr = oImage;
+                                for (size_t idx = 0; idx < niftiPixels; ++idx)
+                                {
+                                    if (swapByteOrder) ptr[idx] = (short)Endian32_Swap(bufPtr[idx]);
+                                    else ptr[idx] = (short)bufPtr[idx];
                                 }
                             }
                                 break;
                                 
                             case 16:
-                                if( fExternalOwnedImage)
+                            {
+                                size_t frameBytes = 0, frameOffset = 0, frameEnd = 0, fAllocBytes = 0;
+                                if (__builtin_mul_overflow(niftiPixels, sizeof(float), &frameBytes) ||
+                                    __builtin_mul_overflow((size_t)frameNo, frameBytes, &frameOffset) ||
+                                    __builtin_add_overflow(frameOffset, frameBytes, &frameEnd) ||
+                                    frameEnd > [fileData length] ||
+                                    !dcmpix_safe_pixel_bytes(width + 1, height + 1, sizeof(float), 100, &fAllocBytes))
+                                {
+                                    free(oImage); oImage = nil;
+                                    return NO;
+                                }
+                                if (fExternalOwnedImage)
                                     fImage = fExternalOwnedImage;
                                 else
-                                    fImage = malloc( (width+1) * (height+1) * sizeof(float) + 100);
-                                
-                                if( [fileData length] < height * width * sizeof(float))
-                                    NSLog( @"****** [fileData length] < height * width * sizeof(float)");
-                                
-                                if( fImage)
-                                {
-                                    for(long i = 0; i < height;i++)
-                                        memcpy( fImage + i * width, [fileData bytes]+ frameNo * (height * width)*sizeof(float) + i*width*sizeof(float), width * sizeof(float));
-                                }
-                                else N2LogStackTrace( @"*** Not enough memory - malloc failed");
-                                
+                                    fImage = malloc(fAllocBytes);
+                                if (fImage)
+                                    memcpy(fImage, (const unsigned char *)[fileData bytes] + frameOffset, frameBytes);
+                                else
+                                    N2LogStackTrace(@"*** Not enough memory - malloc failed");
                                 free(oImage);
                                 oImage = nil;
+                            }
                                 break;
                                 
                             case 64: // double
-                                if( fExternalOwnedImage)
+                            {
+                                size_t frameBytes = 0, frameOffset = 0, frameEnd = 0, fAllocBytes = 0;
+                                if (__builtin_mul_overflow(niftiPixels, sizeof(double), &frameBytes) ||
+                                    __builtin_mul_overflow((size_t)frameNo, frameBytes, &frameOffset) ||
+                                    __builtin_add_overflow(frameOffset, frameBytes, &frameEnd) ||
+                                    frameEnd > [fileData length] ||
+                                    !dcmpix_safe_pixel_bytes(width + 1, height + 1, sizeof(float), 100, &fAllocBytes))
+                                {
+                                    free(oImage); oImage = nil;
+                                    return NO;
+                                }
+                                if (fExternalOwnedImage)
                                     fImage = fExternalOwnedImage;
                                 else
-                                    fImage = malloc( (width+1) * (height+1) * sizeof(float) + 100);
-                                
-                                if( [fileData length] < height * width * sizeof(float))
-                                    NSLog( @"****** [fileData length] < height * width * sizeof(float)");
-                                
-                                if( fImage)
+                                    fImage = malloc(fAllocBytes);
+                                if (fImage)
                                 {
-                                    double *bufPtr = (double*) [fileData bytes];
-                                    bufPtr += frameNo * (height * width);
-                                    float *ptr = fImage;
-                                    
-                                    long loop = height * width;
-                                    while( loop-- > 0)
+                                    const double *bufPtr = (const double *)((const unsigned char *)[fileData bytes] + frameOffset);
+                                    for (size_t idx = 0; idx < niftiPixels; ++idx)
                                     {
-                                        if( swapByteOrder)  *ptr++ = Endian64_Swap( *bufPtr++);
-                                        else *ptr++ = *bufPtr++;
-                                        
+                                        if (swapByteOrder) fImage[idx] = (float)Endian64_Swap(bufPtr[idx]);
+                                        else fImage[idx] = (float)bufPtr[idx];
                                     }
                                 }
-                                else N2LogStackTrace( @"*** Not enough memory - malloc failed");
-                                
+                                else
+                                    N2LogStackTrace(@"*** Not enough memory - malloc failed");
                                 free(oImage);
                                 oImage = nil;
+                            }
                                 break;
                                 
                             case 128: //128 - RGB24

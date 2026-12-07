@@ -16,6 +16,7 @@
 #import "browserController.h"
 #import <AddressBook/AddressBook.h>
 #import "DicomImage.h"
+#import "DicomFile.h"
 #import "DICOMToNSString.h"
 
 #undef verify
@@ -644,15 +645,31 @@
 	_xmlDoc = [[NSXMLDocument alloc] initWithContentsOfURL:(NSURL *)url options:nil error:(NSError **)error];
 }
 
+- (NSString *)sanitizedStudyUIDForFilename
+{
+	NSString *uid = [[_study valueForKey:@"studyInstanceUID"] description];
+	if (uid == nil || [uid length] == 0)
+		return [[NSUUID UUID] UUIDString];
+	uid = [uid lastPathComponent];
+	NSCharacterSet *disallowed = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789."] invertedSet];
+	NSString *clean = [[uid componentsSeparatedByCharactersInSet:disallowed] componentsJoinedByString:@""];
+	while ([clean rangeOfString:@".."].location != NSNotFound)
+		clean = [clean stringByReplacingOccurrencesOfString:@".." withString:@"."];
+	clean = [clean stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]];
+	if ([clean length] == 0 || [clean length] > 64)
+		return [[NSUUID UUID] UUIDString];
+	return clean;
+}
+
 - (NSString *)xmlPath{
-	NSString *tempPath = @"/tmp";
-	NSString *path = [[tempPath stringByAppendingPathComponent:[_study valueForKey:@"studyInstanceUID"]] stringByAppendingPathExtension:@"xml"];
-	return path;
+	NSString *tempPath = [DicomFile secureSRTempDirectory];
+	if (!tempPath) return nil;
+	return [[tempPath stringByAppendingPathComponent:[self sanitizedStudyUIDForFilename]] stringByAppendingPathExtension:@"xml"];
 }
 - (NSString *)htmlPath{
- 	NSString *tempPath = @"/tmp";
-	NSString *path = [[tempPath stringByAppendingPathComponent:[_study valueForKey:@"studyInstanceUID"]] stringByAppendingPathExtension:@"html"];
-	return path;
+	NSString *tempPath = [DicomFile secureSRTempDirectory];
+	if (!tempPath) return nil;
+	return [[tempPath stringByAppendingPathComponent:[self sanitizedStudyUIDForFilename]] stringByAppendingPathExtension:@"html"];
 }
 - (NSString *)srPath{
 	if (_path)

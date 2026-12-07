@@ -103,6 +103,12 @@ static NSString *addKeyImagesToolbarIdentifier = @"smallKeyPlus.tif";
 		[self setTabIndex:1];
 	
 	[self setupToolbar];
+	WebPreferences *srPrefs = [[[WebPreferences alloc] initWithIdentifier:@"HorosSRViewerPrefs"] autorelease];
+	[srPrefs setJavaScriptEnabled:NO];
+	[srPrefs setJavaEnabled:NO];
+	[srPrefs setPlugInsEnabled:NO];
+	[srPrefs setJavaScriptCanOpenWindowsAutomatically:NO];
+	[webView setPreferences:srPrefs];
 	[webView setFrameLoadDelegate:self];  
 	_waitingToPrint = NO;
 }
@@ -337,8 +343,16 @@ static NSString *addKeyImagesToolbarIdentifier = @"smallKeyPlus.tif";
 	_tabIndex = tabIndex;
 	if (_tabIndex == 0) {
 		[_report writeHTML];
-		NSURL *url = [NSURL fileURLWithPath:[_report htmlPath]];		
-		[[webView mainFrame] loadRequest:[NSURLRequest requestWithURL:url]];
+		NSString *htmlPath = [_report htmlPath];
+		if (htmlPath) {
+			WebPreferences *srPrefs = [webView preferences];
+			[srPrefs setJavaScriptEnabled:NO];
+			[srPrefs setJavaEnabled:NO];
+			[srPrefs setPlugInsEnabled:NO];
+			[srPrefs setJavaScriptCanOpenWindowsAutomatically:NO];
+			NSURL *url = [NSURL fileURLWithPath:htmlPath];
+			[[webView mainFrame] loadRequest:[NSURLRequest requestWithURL:url]];
+		}
 	}	
 }
 

@@ -529,37 +529,62 @@
 #pragma mark -
 #pragma mark ROIs
 
++ (NSSet *)allowedROIClasses
+{
+	static NSSet *classes = nil;
+	static dispatch_once_t onceToken;
+	dispatch_once(&onceToken, ^{
+		classes = [[NSSet setWithObjects:
+		            [NSArray class], [NSMutableArray class],
+		            [ROI class], [MyPoint class],
+		            [NSString class], [NSMutableString class],
+		            [NSNumber class], [NSData class], [NSMutableData class],
+		            [NSColor class], nil] retain];
+	});
+	return classes;
+}
+
++ (NSArray *)secureUnarchiveROIsFromData:(NSData *)data
+{
+	if (data == nil || [data length] == 0)
+		return nil;
+	NSError *error = nil;
+	id obj = [NSKeyedUnarchiver unarchivedObjectOfClasses:[self allowedROIClasses]
+	                                             fromData:data
+	                                                error:&error];
+	if (![obj isKindOfClass:[NSArray class]])
+	{
+		if (error) NSLog(@"SRAnnotation secureUnarchiveROIsFromData failed: %@", error);
+		return nil;
+	}
+	return (NSArray *)obj;
+}
+
++ (NSData *)secureArchiveROIs:(NSArray *)rois
+{
+	if (rois == nil) rois = [NSArray array];
+	NSError *error = nil;
+	NSData *data = [NSKeyedArchiver archivedDataWithRootObject:rois
+	                                     requiringSecureCoding:YES
+	                                                     error:&error];
+	if (error) NSLog(@"SRAnnotation secureArchiveROIs failed: %@", error);
+	return data;
+}
+
 - (void) addROIs: (NSArray *) someROIs;
 {
-	if( !_dataEncapsulated)
-		_dataEncapsulated = [[NSArchiver archivedDataWithRootObject: [NSArray array]] retain];
-		
-	NSArray *preExistingROIs = [NSUnarchiver unarchiveObjectWithData: _dataEncapsulated];
-	
-//	for( ROI *aROI in someROIs)
-//	{
-//		NSData *newROIData = [aROI data];
-//		
-//		BOOL newROI = YES;
-//		for( ROI *roi in preExistingROIs)
-//		{
-//			if ([newROIData isEqualToData: [roi data]])
-//			{
-//				newROI = NO;
-//				break;
-//			}
-//		}
-//	}
-	
+	NSArray *preExistingROIs = [SRAnnotation secureUnarchiveROIsFromData: _dataEncapsulated];
+	if (!preExistingROIs) preExistingROIs = [NSArray array];
+
 	NSArray *newROIs = [preExistingROIs arrayByAddingObjectsFromArray: someROIs];
-	
+
 	[_dataEncapsulated release];
-	_dataEncapsulated = [[NSArchiver archivedDataWithRootObject: newROIs] retain];
+	_dataEncapsulated = [[SRAnnotation secureArchiveROIs: newROIs] retain];
 }
 
 - (NSArray *) ROIs
 {
-	return [NSUnarchiver unarchiveObjectWithData: _dataEncapsulated];
+	return [SRAnnotation secureUnarchiveROIsFromData: _dataEncapsulated];
 }
 
 #pragma mark -

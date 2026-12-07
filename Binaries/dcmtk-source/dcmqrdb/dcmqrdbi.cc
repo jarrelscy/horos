@@ -32,6 +32,7 @@
  */
 
 #include "osconfig.h"    /* make sure OS specific configuration is included first */
+#include "dcmqrsec.h"
 
 BEGIN_EXTERN_C
 #ifdef HAVE_SYS_STAT_H
@@ -128,8 +129,10 @@ static int NbFindAttr = ((sizeof (TbFindAttr)) / (sizeof (TbFindAttr [0])));
 static char *DB_strdup(const char* str)
 {
     if (str == NULL) return NULL;
-    char* s = (char*)malloc(strlen(str)+1);
-    strcpy(s, str);
+    size_t len = strlen(str) + 1;
+    char* s = (char*)malloc(len);
+    if (s == NULL) return NULL;
+    memcpy(s, str, len);
     return s;
 }
 
@@ -1669,26 +1672,35 @@ OFCondition DcmQueryRetrieveIndexDatabaseHandle::startFindRequest(
         elem.XTag = dcelem->getTag().getXTag();
         if (elem.XTag == DCM_QueryRetrieveLevel || DB_TagSupported(elem.XTag)) {
             elem.ValueLength = dcelem->getLength();
-            if (elem.ValueLength == 0) {
+            if (elem.ValueLength == 0 || elem.ValueLength == DCM_UndefinedLength) {
                 elem.PValueField = NULL ;
-            } else if ((elem.PValueField = (char*)malloc((size_t)(elem.ValueLength+1))) == NULL) {
-                status->setStatus(STATUS_FIND_Refused_OutOfResources);
-                return (DcmQRIndexDatabaseError) ;
+                elem.ValueLength = 0;
             } else {
                 /* only char string type tags are supported at the moment */
                 char *s = NULL;
-                dcelem->getString(s);
-                strcpy(elem.PValueField, s);
+                OFCondition strCond = dcelem->getString(s);
+                if (strCond.bad() || s == NULL) {
+                    elem.PValueField = NULL;
+                    elem.ValueLength = 0;
+                } else {
+                    size_t slen = strlen(s);
+                    elem.PValueField = (char*)malloc(slen + 1);
+                    if (elem.PValueField == NULL) {
+                        status->setStatus(STATUS_FIND_Refused_OutOfResources);
+                        return (DcmQRIndexDatabaseError) ;
+                    }
+                    memcpy(elem.PValueField, s, slen + 1);
+                    elem.ValueLength = (Uint32)slen;
+                }
             }
             /** If element is the Query Level, store it in handle
              */
 
-            if (elem. XTag == DCM_QueryRetrieveLevel) {
+            if (elem. XTag == DCM_QueryRetrieveLevel && elem.PValueField != NULL) {
                 char *pc ;
                 char level [50] ;
 
-                strncpy(level, (char*)elem.PValueField,
-                        (elem.ValueLength<50)? (size_t)(elem.ValueLength) : 49) ;
+                strlcpy(level, (const char*)elem.PValueField, sizeof(level));
 
                 /*** Skip this two lines if you want strict comparison
                 **/
@@ -2270,26 +2282,36 @@ OFCondition DcmQueryRetrieveIndexDatabaseHandle::startMoveRequest(
         elem.XTag = dcelem->getTag().getXTag();
         if (elem.XTag == DCM_QueryRetrieveLevel || DB_TagSupported(elem.XTag)) {
             elem.ValueLength = dcelem->getLength();
-            if (elem.ValueLength == 0) {
+            if (elem.ValueLength == 0 || elem.ValueLength == DCM_UndefinedLength) {
                 elem.PValueField = NULL ;
-            } else if ((elem.PValueField = (char*)malloc((size_t)(elem.ValueLength+1))) == NULL) {
-                status->setStatus(STATUS_MOVE_Failed_UnableToProcess);
-                return (DcmQRIndexDatabaseError) ;
+                elem.ValueLength = 0;
             } else {
                 /* only char string type tags are supported at the moment */
                 char *s = NULL;
-                dcelem->getString(s);
-                strcpy(elem.PValueField, s);
+                OFCondition strCond = dcelem->getString(s);
+                if (strCond.bad() || s == NULL) {
+                    elem.PValueField = NULL;
+                    elem.ValueLength = 0;
+                } else {
+                    size_t slen = strlen(s);
+                    elem.PValueField = (char*)malloc(slen + 1);
+                    if (elem.PValueField == NULL) {
+                        status->setStatus(STATUS_MOVE_Failed_UnableToProcess);
+                        return (DcmQRIndexDatabaseError) ;
+                    }
+                    memcpy(elem.PValueField, s, slen + 1);
+                    elem.ValueLength = (Uint32)slen;
+                }
             }
 
             /** If element is the Query Level, store it in handle
              */
 
-            if (elem. XTag == DCM_QueryRetrieveLevel) {
+            if (elem. XTag == DCM_QueryRetrieveLevel && elem.PValueField != NULL) {
                 char *pc ;
                 char level [50] ;
 
-                strncpy (level, (char *) elem. PValueField, (size_t)((elem. ValueLength < 50) ? elem. ValueLength : 49)) ;
+                strlcpy(level, (const char *)elem.PValueField, sizeof(level));
 
                 /*** Skip this two lines if you want strict comparison
                 **/
@@ -3392,23 +3414,34 @@ DcmQueryRetrieveIndexDatabaseHandle::~DcmQueryRetrieveIndexDatabaseHandle()
 
 OFCondition DcmQueryRetrieveIndexDatabaseHandle::makeNewStoreFileName(
                 const char      *SOPClassUID,
-                const char      * /* SOPInstanceUID */ ,
+                const char      *SOPInstanceUID,
                 char            *newImageFileName)
 {
-
+    newImageFileName[0] = '\0'; // return empty string in case of error
+    if (!dcmqr_is_valid_uid(SOPClassUID) || !dcmqr_is_valid_uid(SOPInstanceUID))
+    {
+        return DcmQRIndexDatabaseError;
+    }
 
     OFString filename;
-    char prefix[12];
+    char prefix[32];
 
     const char *m = dcmSOPClassUIDToModality(SOPClassUID);
     if (m==NULL) m = "XX";
-    sprintf(prefix, "%s_", m);
+    int n = snprintf(prefix, sizeof(prefix), "%s_", m);
+    if (n < 0 || (size_t)n >= sizeof(prefix))
+    {
+        return DcmQRIndexDatabaseError;
+    }
     // unsigned int seed = fnamecreator.hashString(SOPInstanceUID);
     unsigned int seed = (unsigned int)time(NULL);
-    newImageFileName[0]=0; // return empty string in case of error
 	if (! fnamecreator.makeFilename(seed, handle->storageArea, prefix, ".dcm", filename)) return DcmQRIndexDatabaseError;
+    if (!dcmqr_is_path_within_dir(filename.c_str(), handle->storageArea) || filename.size() >= MAXPATHLEN)
+    {
+        return DcmQRIndexDatabaseError;
+    }
 
-    strcpy(newImageFileName, filename.c_str());
+    strlcpy(newImageFileName, filename.c_str(), MAXPATHLEN + 1);
     return EC_Normal;
 }
 

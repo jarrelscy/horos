@@ -261,6 +261,7 @@ unsigned char scanJpegDataForBitDepth(
                 offset += readUint16(data+offset+2)+2;
                 break;
             case 0xff01: // TEM
+                offset += 2;
                 break;
             default:
                 if ((data[offset]==0xff) && (data[offset+1]>2) && (data[offset+1] <= 0xbf)) // RES reserved markers
@@ -1305,120 +1306,155 @@ void info_callback(const char *msg, void *a) {
 }
 
 - (NSData *)convertRLEToHost:(NSData *)rleData{
-    /*
-     RLE header is 64 bytes long as a sequence of 16  unsigned longs.
-     First elements is number of segments.  The next are length of the segments.
-     */
-    unsigned int offsetTable[16];
-    [rleData getBytes:offsetTable  range:NSMakeRange(0, 64)];
-    int i;
-    for (i = 0; i < 16; i++)
+    if (rleData == nil || [rleData length] < 64)
+        return nil;
+    if (_rows <= 0 || _columns <= 0 || _samplesPerPixel <= 0)
+        return nil;
+
+    const size_t rleLen = [rleData length];
+    const signed char *buffer = (const signed char *)[rleData bytes];
+
+    uint32_t offsetTable[16];
+    memcpy(offsetTable, buffer, 64);
+    for (int i = 0; i < 16; i++)
         offsetTable[i] = NSSwapLittleIntToHost(offsetTable[i]);
-    int segmentCount = offsetTable[0];
-    i = 0;
-    /*
-     if n >= 0  and < 127
-     output next n+1 bytes literally
-     if n < 0 and > -128
-     output next byte 1-n times
-     if n = -128 do nothing
-     */
+
+    const uint32_t segmentCount = offsetTable[0];
+    if (segmentCount < 1 || segmentCount > 15)
+        return nil;
+
+    size_t decompressedLength = 0;
+    if (__builtin_mul_overflow((size_t)_rows, (size_t)_columns, &decompressedLength))
+        return nil;
+    if (_pixelDepth > 8) {
+        if (__builtin_mul_overflow(decompressedLength, (size_t)2, &decompressedLength))
+            return nil;
+    }
+    if (decompressedLength == 0 || decompressedLength > (1ULL << 30))
+        return nil;
+
     NSMutableData *decompressedData = [NSMutableData data];
-    
+
     @try {
-        int j,k, position;
-        int decompressedLength = _rows * _columns;
-        if (_pixelDepth > 8)
-            decompressedLength *= 2;
-        signed char *buffer = (signed char *)[rleData bytes];
-        //buffer += 16;
-        NSMutableData *data;
-        //NSLog(@"segment count: %d", segmentCount);
-        switch (segmentCount){
+        switch (segmentCount) {
             case 1:
             {
-                j = 0;
-                data = [NSMutableData dataWithLength:decompressedLength];
-                unsigned char *newData = (unsigned char*) [data mutableBytes];
-                position = offsetTable[1];
-                //			NSLog(@"position: %d", position);
-                while ( j < decompressedLength) {
-                    if ((buffer[position] >= 0)) {
-                        int runLength = buffer[position] + 1;
-                        position++;
-                        for (k = 0; k < runLength; k++)
-                            newData[j++] = buffer[position++];
+                const size_t startPos = offsetTable[1];
+                if (startPos < 64 || startPos >= rleLen) return nil;
+
+                NSMutableData *data = [NSMutableData dataWithLength:decompressedLength];
+                if (data == nil) return nil;
+                unsigned char *newData = (unsigned char *)[data mutableBytes];
+
+                size_t j = 0;
+                size_t position = startPos;
+                while (j < decompressedLength) {
+                    if (position >= rleLen) return nil;
+                    signed char n = buffer[position++];
+                    if (n >= 0) {
+                        size_t runLength = (size_t)n + 1;
+                        if (runLength > rleLen - position || runLength > decompressedLength - j)
+                            return nil;
+                        memcpy(newData + j, buffer + position, runLength);
+                        j += runLength;
+                        position += runLength;
+                    } else if (n > -128) {
+                        size_t runLength = (size_t)(1 - (int)n);
+                        if (position >= rleLen || runLength > decompressedLength - j)
+                            return nil;
+                        unsigned char val = (unsigned char)buffer[position++];
+                        memset(newData + j, val, runLength);
+                        j += runLength;
                     }
-                    else if ((buffer[position] < 0) && (buffer[position] > -128)) {
-                        int runLength = 1 - buffer[position];
-                        position++;
-                        for ( k = 0; k < runLength; k++)
-                            newData[j++] = buffer[position];
-                        position++;
-                    }
-                    else if (buffer[position] == -128)
-                        position++;
+                    // n == -128: no-op
                 }
                 [decompressedData appendData:data];
             }
-                break;
+            break;
+
             case 2:
-                data = [NSMutableData dataWithLength:decompressedLength * 2];
-                for (i = 0; i< segmentCount; i++) {
-                    j = i;
-                    unsigned char *newData = (unsigned char*) [data mutableBytes];
-                    position = offsetTable[i+1];
-                    while ( j < decompressedLength) {
-                        if ((buffer[position] >= 0)) {
-                            int runLength = buffer[position] + 1;
-                            position++;
-                            for (k = 0; k < runLength; k++)
-                                newData[j+=2] = buffer[position++];
+            {
+                size_t outBytes = 0;
+                if (__builtin_mul_overflow(decompressedLength, (size_t)2, &outBytes) || outBytes > (2ULL << 30))
+                    return nil;
+                NSMutableData *data = [NSMutableData dataWithLength:outBytes];
+                if (data == nil) return nil;
+                unsigned char *newData = (unsigned char *)[data mutableBytes];
+
+                for (uint32_t seg = 0; seg < segmentCount; seg++) {
+                    const size_t startPos = offsetTable[seg + 1];
+                    if (startPos < 64 || startPos >= rleLen) return nil;
+
+                    size_t j = seg;
+                    size_t position = startPos;
+                    while (j < decompressedLength) {
+                        if (position >= rleLen) return nil;
+                        signed char n = buffer[position++];
+                        if (n >= 0) {
+                            size_t runLength = (size_t)n + 1;
+                            if (runLength > rleLen - position) return nil;
+                            for (size_t k = 0; k < runLength; k++) {
+                                if (j + 2 >= outBytes) return nil;
+                                j += 2;
+                                newData[j] = (unsigned char)buffer[position++];
+                            }
+                        } else if (n > -128) {
+                            size_t runLength = (size_t)(1 - (int)n);
+                            if (position >= rleLen) return nil;
+                            unsigned char val = (unsigned char)buffer[position++];
+                            for (size_t k = 0; k < runLength; k++) {
+                                if (j + 2 >= outBytes) return nil;
+                                j += 2;
+                                newData[j] = val;
+                            }
                         }
-                        else if ((buffer[position] < 0) && (buffer[position] > -128)) {
-                            int runLength = 1 - buffer[position];
-                            position++;
-                            for ( k = 0; k < runLength; k++)
-                                newData[j+=2] = buffer[position];
-                            position++;
-                        }
-                        else if (buffer[position] == -128)
-                            position++;
                     }
                 }
                 [decompressedData appendData:data];
-                break;
+            }
+            break;
+
             case 3:
-                for (i = 0; i< segmentCount; i++) {
-                    j = 0;
-                    data = [NSMutableData dataWithLength:decompressedLength];
-                    unsigned char *newData = (unsigned char*) [data mutableBytes];
-                    position = offsetTable[i+1];
-                    while ( j < decompressedLength) {
-                        if ((buffer[position] >= 0)) {
-                            int runLength = buffer[position] + 1;
-                            position++;
-                            for (k = 0; k < runLength; k++)
-                                newData[j++] = buffer[position++];
+            {
+                for (uint32_t seg = 0; seg < segmentCount; seg++) {
+                    const size_t startPos = offsetTable[seg + 1];
+                    if (startPos < 64 || startPos >= rleLen) return nil;
+
+                    NSMutableData *data = [NSMutableData dataWithLength:decompressedLength];
+                    if (data == nil) return nil;
+                    unsigned char *newData = (unsigned char *)[data mutableBytes];
+
+                    size_t j = 0;
+                    size_t position = startPos;
+                    while (j < decompressedLength) {
+                        if (position >= rleLen) return nil;
+                        signed char n = buffer[position++];
+                        if (n >= 0) {
+                            size_t runLength = (size_t)n + 1;
+                            if (runLength > rleLen - position || runLength > decompressedLength - j)
+                                return nil;
+                            memcpy(newData + j, buffer + position, runLength);
+                            j += runLength;
+                            position += runLength;
+                        } else if (n > -128) {
+                            size_t runLength = (size_t)(1 - (int)n);
+                            if (position >= rleLen || runLength > decompressedLength - j)
+                                return nil;
+                            unsigned char val = (unsigned char)buffer[position++];
+                            memset(newData + j, val, runLength);
+                            j += runLength;
                         }
-                        else if ((buffer[position] < 0) && (buffer[position] > -128)) {
-                            int runLength = 1 - buffer[position];
-                            position++;
-                            for ( k = 0; k < runLength; k++)
-                                newData[j++] = buffer[position];
-                            position++;
-                        }
-                        else if (buffer[position] == -128)
-                            position++;
                     }
                     [decompressedData appendData:data];
                 }
-                break;
-                
+            }
+            break;
+
+            default:
+                return nil;
         }
-        //NSLog(@"Decompressed RLE data");
-    } @catch( NSException *localException) {
-        NSLog(@"Error deompressing RLE");
+    } @catch (NSException *localException) {
+        NSLog(@"Error decompressing RLE: %@", localException);
         decompressedData = nil;
     }
     return decompressedData;
@@ -1427,6 +1463,9 @@ void info_callback(const char *msg, void *a) {
 
 - (NSData *)convertJPEGLSToHost:(NSData *)jpegLsData
 {
+    if (jpegLsData == nil || [jpegLsData length] == 0)
+        return nil;
+
     NSMutableData* pixelData = nil;
     
     unsigned long processors = 0;
@@ -1442,7 +1481,7 @@ void info_callback(const char *msg, void *a) {
         decoder.read_header();
 
         const size_t uncompressedLength = decoder.destination_size();
-        if (uncompressedLength > 0)
+        if (uncompressedLength > 0 && uncompressedLength <= (2ULL * 1024ULL * 1024ULL * 1024ULL))
         {
             uncompressedData = malloc(uncompressedLength);
             if (uncompressedData)
@@ -2175,53 +2214,54 @@ void info_callback(const char *msg, void *a) {
 }
 
 - (NSData *)interleavePlanesInData:(NSData *)planarData{
+    if (planarData == nil || [planarData length] == 0)
+        return nil;
     DCMAttributeTag *tag = [DCMAttributeTag tagWithName:@"PlanarConfiguration"];
     DCMAttribute *attr = [_dcmObject attributeForTag:(DCMAttributeTag *)tag];
     int numberofPlanes = [[attr value] intValue];
-    int i,j, k;
-    int bytes = 1;
-    if (_pixelDepth <= 8)
-        bytes = 1;
-    else if (_pixelDepth <= 16)
-        bytes = 2;
-    else
-        bytes = 4;
-    int planeLength = _rows * _columns;
+    size_t bytes = (_pixelDepth <= 8) ? 1 : ((_pixelDepth <= 16) ? 2 : 4);
     NSMutableData *interleavedData = nil;
     if (numberofPlanes > 0 && numberofPlanes <= 4) {
-        interleavedData = [NSMutableData dataWithLength:[planarData length]];
+        if (_rows <= 0 || _columns <= 0 || _samplesPerPixel <= 0)
+            return nil;
+        size_t planeLength = 0, totalSamples = 0, requiredBytes = 0;
+        if (__builtin_mul_overflow((size_t)_rows, (size_t)_columns, &planeLength) ||
+            __builtin_mul_overflow(planeLength, (size_t)_samplesPerPixel, &totalSamples) ||
+            __builtin_mul_overflow(totalSamples, bytes, &requiredBytes) ||
+            requiredBytes == 0 || [planarData length] < requiredBytes)
+        {
+            return nil;
+        }
+        interleavedData = [NSMutableData dataWithLength:requiredBytes];
+        if (interleavedData == nil)
+            return nil;
         if (bytes == 1) {
-            
-            unsigned char *planarBuffer = (unsigned char *)[planarData  bytes];
-            unsigned char *bitmapData = (unsigned char *)[interleavedData  mutableBytes];
-            for(i=0; i< _rows; i++){
-                
-                for(j=0; j< _columns; j++){
-                    for (k = 0; k < _samplesPerPixel; k++)
-                        *bitmapData++ = planarBuffer[planeLength*k + i*_columns + j ];
-                    
+            const unsigned char *planarBuffer = (const unsigned char *)[planarData bytes];
+            unsigned char *bitmapData = (unsigned char *)[interleavedData mutableBytes];
+            for (size_t i = 0; i < (size_t)_rows; i++) {
+                for (size_t j = 0; j < (size_t)_columns; j++) {
+                    for (size_t k = 0; k < (size_t)_samplesPerPixel; k++)
+                        *bitmapData++ = planarBuffer[planeLength * k + i * (size_t)_columns + j];
                 }
             }
         }
         else if (bytes == 2) {
-            unsigned short *planarBuffer = (unsigned short *)[planarData  bytes];
-            unsigned short *bitmapData = (unsigned short *)[interleavedData  mutableBytes];
-            for(i=0; i< _rows; i++){
-                for(j=0; j< _columns; j++){
-                    for (k = 0; k < _samplesPerPixel; k++)
-                        *bitmapData++ = planarBuffer[planeLength*k + i*_columns + j ];
-                    
+            const uint16_t *planarBuffer = (const uint16_t *)[planarData bytes];
+            uint16_t *bitmapData = (uint16_t *)[interleavedData mutableBytes];
+            for (size_t i = 0; i < (size_t)_rows; i++) {
+                for (size_t j = 0; j < (size_t)_columns; j++) {
+                    for (size_t k = 0; k < (size_t)_samplesPerPixel; k++)
+                        *bitmapData++ = planarBuffer[planeLength * k + i * (size_t)_columns + j];
                 }
             }
         }
         else {
-            unsigned long *planarBuffer = (unsigned long *)[planarData  bytes];
-            unsigned long *bitmapData = (unsigned long *)[interleavedData  mutableBytes];
-            for(i=0; i< _rows; i++){
-                for(j=0; j< _columns; j++){
-                    for (k = 0; k < _samplesPerPixel; k++)
-                        *bitmapData++ = planarBuffer[planeLength*k + i*_columns + j ];
-                    
+            const uint32_t *planarBuffer = (const uint32_t *)[planarData bytes];
+            uint32_t *bitmapData = (uint32_t *)[interleavedData mutableBytes];
+            for (size_t i = 0; i < (size_t)_rows; i++) {
+                for (size_t j = 0; j < (size_t)_columns; j++) {
+                    for (size_t k = 0; k < (size_t)_samplesPerPixel; k++)
+                        *bitmapData++ = planarBuffer[planeLength * k + i * (size_t)_columns + j];
                 }
             }
         }
@@ -3254,106 +3294,102 @@ void info_callback(const char *msg, void *a) {
              The 2 frame starts at offset - 16   ( three Item tag and lengths)
              So will use 0 for first frame, and then  subtract (n-1) * 8
              */
-            unsigned  long offset;
-            if ([_values count] > 1  && [(NSData *)[_values objectAtIndex:0] length] > 0) {
-                int i;
+            if ([_values count] > 1 && [(NSData *)[_values objectAtIndex:0] length] >= sizeof(uint32_t)) {
                 NSData *offsetData = [_values objectAtIndex:0];
-                unsigned long *offsets = (unsigned long *)[offsetData bytes];
-                int numberOfOffsets = (int)[offsetData length]/4;
-                for ( i = 0; i < numberOfOffsets; i++)
+                const uint8_t *offsetBytes = (const uint8_t *)[offsetData bytes];
+                NSUInteger numberOfOffsets = [offsetData length] / sizeof(uint32_t);
+                for (NSUInteger i = 0; i < numberOfOffsets; i++)
                 {
-                    if ( transferSyntax.isLittleEndian ) 
-                        offset = NSSwapLittleLongToHost(offsets[i]);
-                    else
-                        offset = offsets[i];
-                    [offsetTable addObject:[NSNumber numberWithLong:offset]];
+                    uint32_t rawOffset = 0;
+                    memcpy(&rawOffset, offsetBytes + i * sizeof(uint32_t), sizeof(uint32_t));
+                    uint32_t offset = transferSyntax.isLittleEndian
+                        ? NSSwapLittleIntToHost(rawOffset)
+                        : NSSwapBigIntToHost(rawOffset);
+                    [offsetTable addObject:[NSNumber numberWithUnsignedInt:offset]];
                 }
-            }
-            else 
-                [offsetTable addObject:[NSNumber numberWithLong:0]];
-            
-            
-            //most likely way to have data with one frame per data object.
-            NSMutableArray *values = [NSMutableArray arrayWithArray:_values];
-            //remove offset table
-            [values removeObjectAtIndex:0];
-            if ([values count] == _numberOfFrames)
-            {
-                subData = [values objectAtIndex:index];
-                //need to figure out where the data starts and ends
             }
             else
+                [offsetTable addObject:[NSNumber numberWithUnsignedInt:0]];
+
+            NSMutableArray *values = [NSMutableArray arrayWithArray:_values];
+            if ([values count] == 0)
+                return nil;
+            [values removeObjectAtIndex:0];
+            if ([values count] == 0 || index < 0)
+                return nil;
+
+            if ((NSUInteger)_numberOfFrames == [values count])
             {
-                int currentOffset = (int)[[offsetTable objectAtIndex:index] longValue];
-                int currentLength = 0;
-                if (index < _numberOfFrames - 1 && index < [offsetTable count] - 1)
-                    currentLength = (int)[[offsetTable objectAtIndex:index + 1] longValue] - currentOffset;
-                else{
-                    //last offset - currentLength =  total length of items 
-                    int itemsLength = 0;
-                    for ( NSData *aData in values )
+                if ((NSUInteger)index < [values count])
+                    subData = [values objectAtIndex:(NSUInteger)index];
+            }
+            else if ((NSUInteger)index < [offsetTable count])
+            {
+                uint64_t currentOffset = [[offsetTable objectAtIndex:(NSUInteger)index] unsignedLongLongValue];
+                uint64_t currentLength = 0;
+                if (index < _numberOfFrames - 1 && (NSUInteger)(index + 1) < [offsetTable count]) {
+                    uint64_t nextOffset = [[offsetTable objectAtIndex:(NSUInteger)(index + 1)] unsignedLongLongValue];
+                    currentLength = (nextOffset > currentOffset) ? (nextOffset - currentOffset) : 0;
+                } else {
+                    uint64_t itemsLength = 0;
+                    for (NSData *aData in values)
                         itemsLength += [aData length];
-                    currentLength = itemsLength - currentOffset;
+                    currentLength = (itemsLength > currentOffset) ? (itemsLength - currentOffset) : 0;
                 }
-                /*now we need to find the item that == the start of the offset
-                 find which items contain the data.
-                 need to add for item tag and length 8 bytes * (n - 1) items
-                 */
-                int combinedLength = 0;
-                int startingItem = 0;
-                int dataLength = 0;
-                int endItem = 0;
+                uint64_t combinedLength = 0;
+                NSUInteger startingItem = 0;
                 while (combinedLength < currentOffset && startingItem < [values count]) {
-                    combinedLength += ([(NSData *)[values objectAtIndex:startingItem] length] + 8);
+                    combinedLength += (uint64_t)[(NSData *)[values objectAtIndex:startingItem] length] + 8ULL;
                     startingItem++;
                 }
-                endItem = startingItem;
-                dataLength = (int)([(NSData *)[values objectAtIndex:endItem] length] + 8);
-                while ((dataLength < currentLength) && (endItem < [values count])) {
-                    endItem++;
-                    dataLength += ([(NSData *)[values objectAtIndex:endItem] length] + 8);
+                if (startingItem < [values count]) {
+                    NSUInteger endItem = startingItem;
+                    uint64_t dataLength = (uint64_t)[(NSData *)[values objectAtIndex:endItem] length] + 8ULL;
+                    while (dataLength < currentLength && endItem + 1 < [values count]) {
+                        endItem++;
+                        dataLength += (uint64_t)[(NSData *)[values objectAtIndex:endItem] length] + 8ULL;
+                    }
+                    subData = [NSMutableData data];
+                    for (NSUInteger j = startingItem; j <= endItem && j < [values count]; j++)
+                        [subData appendData:[values objectAtIndex:j]];
                 }
-                int j;
-                subData = [NSMutableData data];
-                for (j = startingItem; j <= endItem ; j++) 
-                    [subData appendData:[values objectAtIndex:j]];	
-            } //appending fragments
-            
+            }
         } //end encapsulated
         //multiple frames
         else if (_numberOfFrames > 1)
         {
-            int depth = 1;
-            if (_bitsAllocated <= 8) 
-                depth = 1;
-            else if (_bitsAllocated  <= 16)
-                depth = 2;
-            else
-                depth = 4;
-            int frameLength = _rows * _columns * _samplesPerPixel * depth;
-            NSRange range = NSMakeRange(index * frameLength, frameLength);
-            
-            void *ptr = malloc( frameLength);
-            if( ptr)
+            if ([_values count] == 0 || index < 0)
+                return nil;
+            size_t depth = (_bitsAllocated <= 8) ? 1 : ((_bitsAllocated <= 16) ? 2 : 4);
+            size_t frameLength = 0;
+            if (_rows <= 0 || _columns <= 0 || _samplesPerPixel <= 0 ||
+                __builtin_mul_overflow((size_t)_rows, (size_t)_columns, &frameLength) ||
+                __builtin_mul_overflow(frameLength, (size_t)_samplesPerPixel, &frameLength) ||
+                __builtin_mul_overflow(frameLength, depth, &frameLength) ||
+                frameLength == 0 || frameLength > (2ULL << 30))
             {
-                if( [[_values objectAtIndex:0] length] < range.location + range.length)
-                    subData = nil;
-                else
-                {
-                    memcpy( ptr, (unsigned char*) [[_values objectAtIndex:0] bytes] + range.location,  range.length);
-                    subData = [NSMutableData dataWithBytesNoCopy: ptr length: frameLength freeWhenDone: YES];
-                }
-                
-                if( subData == nil)
-                    free( ptr);
+                return nil;
+            }
+            NSData *rawData = [_values objectAtIndex:0];
+            size_t frameOffset = 0, frameEnd = 0;
+            if (__builtin_mul_overflow((size_t)index, frameLength, &frameOffset) ||
+                __builtin_add_overflow(frameOffset, frameLength, &frameEnd) ||
+                frameEnd > [rawData length])
+            {
+                return nil;
+            }
+            void *ptr = malloc(frameLength);
+            if (ptr)
+            {
+                memcpy(ptr, (const unsigned char *)[rawData bytes] + frameOffset, frameLength);
+                subData = [NSMutableData dataWithBytesNoCopy:ptr length:frameLength freeWhenDone:YES];
             }
             else
-                NSLog( @"****** NOT ENOUGH MEMORY ! UPGRADE TO OSIRIX 64-BIT");
+                NSLog(@"****** NOT ENOUGH MEMORY ! UPGRADE TO OSIRIX 64-BIT");
         }
-        //only one fame
-        else {
-            
-            subData =[_values objectAtIndex:0];
+        //only one frame
+        else if ([_values count] > 0) {
+            subData = [_values objectAtIndex:0];
         }
     }		
     return subData;
@@ -3378,128 +3414,122 @@ void info_callback(const char *msg, void *a) {
              The 2 frame starts at offset - 16   ( three Item tag and lengths)
              So will use 0 for first frame, and then  subtract (n-1) * 8
              */
-            unsigned  long offset;
-            
-            if ([_values count] > 1  && [(NSData *)[_values objectAtIndex:0] length] > 0) {
-                int i;
+            if ([_values count] > 1 && [(NSData *)[_values objectAtIndex:0] length] >= sizeof(uint32_t)) {
                 NSData *offsetData = [_values objectAtIndex:0];
-                unsigned long *offsets = (unsigned long *)[offsetData bytes];
-                int numberOfOffsets = (int)[offsetData length]/4;
-                for ( i = 0; i < numberOfOffsets; i++) {
-                    if ( transferSyntax.isLittleEndian ) 
-                        offset = NSSwapLittleLongToHost(offsets[i]);
-                    else
-                        offset = offsets[i];
-                    [offsetTable addObject:[NSNumber numberWithLong:offset]];
+                const uint8_t *offsetBytes = (const uint8_t *)[offsetData bytes];
+                NSUInteger numberOfOffsets = [offsetData length] / sizeof(uint32_t);
+                for (NSUInteger i = 0; i < numberOfOffsets; i++) {
+                    uint32_t rawOffset = 0;
+                    memcpy(&rawOffset, offsetBytes + i * sizeof(uint32_t), sizeof(uint32_t));
+                    uint32_t offset = transferSyntax.isLittleEndian
+                        ? NSSwapLittleIntToHost(rawOffset)
+                        : NSSwapBigIntToHost(rawOffset);
+                    [offsetTable addObject:[NSNumber numberWithUnsignedInt:offset]];
                 }
             }
-            else 
-                [offsetTable addObject:[NSNumber numberWithLong:0]];
-            
-            
-            
-            //most likely way to have data with one frame per data object.
+            else
+                [offsetTable addObject:[NSNumber numberWithUnsignedInt:0]];
+
             NSMutableArray *values = [NSMutableArray arrayWithArray:_values];
-            //remove offset table
-            [values removeObjectAtIndex:0];
-            
+            if ([values count] > 0)
+                [values removeObjectAtIndex:0];
+
             [_values removeAllObjects];
-            int i;
-            NSMutableData *subData;
             if (DCMDEBUG)
                 NSLog(@"number of Frames: %d", _numberOfFrames);
-            for (i = 0; i < _numberOfFrames; i++) {	
+            for (int i = 0; i < _numberOfFrames && [values count] > 0; i++) {
                 if (DCMDEBUG)
                     NSLog(@"Frame %d", i);
-                //one to one match between frames and items
-                
-                if ([values count] == _numberOfFrames) {
-                    subData = [values objectAtIndex:i];
-                }
-                
-                //need to figure out where the data starts and ends
-                else{
-                    
-                    int currentOffset = (int)[[offsetTable objectAtIndex:i] longValue];
-                    int currentLength = 0;
-                    if (i < _numberOfFrames - 1)
-                        currentLength =  (int)[[offsetTable objectAtIndex:i + 1] longValue] - currentOffset;
-                    else{
-                        //last offset - currentLength =  total length of items 
-                        int itemsLength = 0;
-                        for ( NSData *aData in values )
+                NSMutableData *subData = nil;
+                if ([values count] == (NSUInteger)_numberOfFrames) {
+                    subData = [values objectAtIndex:(NSUInteger)i];
+                } else if ((NSUInteger)i < [offsetTable count]) {
+                    uint64_t currentOffset = [[offsetTable objectAtIndex:(NSUInteger)i] unsignedLongLongValue];
+                    uint64_t currentLength = 0;
+                    if (i < _numberOfFrames - 1 && (NSUInteger)(i + 1) < [offsetTable count]) {
+                        uint64_t nextOffset = [[offsetTable objectAtIndex:(NSUInteger)(i + 1)] unsignedLongLongValue];
+                        currentLength = (nextOffset > currentOffset) ? (nextOffset - currentOffset) : 0;
+                    } else {
+                        uint64_t itemsLength = 0;
+                        for (NSData *aData in values)
                             itemsLength += [aData length];
-                        currentLength = itemsLength - currentOffset;
+                        currentLength = (itemsLength > currentOffset) ? (itemsLength - currentOffset) : 0;
                     }
-                    /*now we need to find the item that == the start of the offset
-                     find which items contain the data.
-                     need to add for item tag and length 8 bytes * (n - 1) items
-                     */
-                    int combinedLength = 0;
-                    int startingItem = 0;
-                    int dataLength = 0;
-                    int endItem = 0;
+                    uint64_t combinedLength = 0;
+                    NSUInteger startingItem = 0;
                     while (combinedLength < currentOffset && startingItem < [values count]) {
-                        combinedLength += ([(NSData *)[values objectAtIndex:startingItem] length] + 8);
+                        combinedLength += (uint64_t)[(NSData *)[values objectAtIndex:startingItem] length] + 8ULL;
                         startingItem++;
                     }
-                    endItem = startingItem;
-                    dataLength = (int)([(NSData *)[values objectAtIndex:endItem] length] + 8);
-                    while ((dataLength < currentLength) && (endItem < [values count])) {
-                        endItem++;
-                        dataLength += ([(NSData *)[values objectAtIndex:endItem] length] + 8);
+                    if (startingItem < [values count]) {
+                        NSUInteger endItem = startingItem;
+                        uint64_t dataLength = (uint64_t)[(NSData *)[values objectAtIndex:endItem] length] + 8ULL;
+                        while (dataLength < currentLength && endItem + 1 < [values count]) {
+                            endItem++;
+                            dataLength += (uint64_t)[(NSData *)[values objectAtIndex:endItem] length] + 8ULL;
+                        }
+                        subData = [NSMutableData data];
+                        for (NSUInteger j = startingItem; j <= endItem && j < [values count]; j++)
+                            [subData appendData:[values objectAtIndex:j]];
                     }
-                    subData = [NSMutableData data];
-                    for ( int j = startingItem; j <= endItem ; j++ ) 
-                        [subData appendData:[values objectAtIndex:j]];	
                 }
-                //subdata is new frame;
-                [self addFrame:subData];
+                if (subData != nil)
+                    [self addFrame:subData];
             }
         }
         else
         {
-            if (_numberOfFrames > 0)
+            if (_numberOfFrames > 0 && [_values count] > 0)
             {
-                int depth = 1;
-                if (_bitsAllocated <= 8) 
-                    depth = 1;
-                else if (_bitsAllocated  <= 16)
-                    depth = 2;
-                else
-                    depth = 4;
-                int frameLength = _rows * _columns * _samplesPerPixel * depth;
-                NSMutableData *rawData = [[[_values objectAtIndex:0] retain] autorelease];
-                [_values removeAllObjects];
-                for ( unsigned int i = 0; i < _numberOfFrames; i++ )
+                size_t depth = (_bitsAllocated <= 8) ? 1 : ((_bitsAllocated <= 16) ? 2 : 4);
+                size_t frameLength = 0;
+                if (_rows <= 0 || _columns <= 0 || _samplesPerPixel <= 0 ||
+                    __builtin_mul_overflow((size_t)_rows, (size_t)_columns, &frameLength) ||
+                    __builtin_mul_overflow(frameLength, (size_t)_samplesPerPixel, &frameLength) ||
+                    __builtin_mul_overflow(frameLength, depth, &frameLength) ||
+                    frameLength == 0 || frameLength > (2ULL << 30))
                 {
-                    NSAutoreleasePool *subPool = [[NSAutoreleasePool alloc] init];
-                    
-                    @try
+                    [_values removeAllObjects];
+                }
+                else
+                {
+                    NSMutableData *rawData = [[[_values objectAtIndex:0] retain] autorelease];
+                    [_values removeAllObjects];
+                    for (unsigned int i = 0; i < (unsigned int)_numberOfFrames; i++)
                     {
-                        NSRange range = NSMakeRange(i * frameLength, frameLength);
-                        
-                        void *ptr = malloc( range.length);
-                        if( ptr)
+                        NSAutoreleasePool *subPool = [[NSAutoreleasePool alloc] init];
+                        BOOL stopFrames = NO;
+                        @try
                         {
-                            if( [rawData length] < range.location + range.length)
-                                free( ptr);
+                            size_t frameOffset = 0, frameEnd = 0;
+                            if (__builtin_mul_overflow((size_t)i, frameLength, &frameOffset) ||
+                                __builtin_add_overflow(frameOffset, frameLength, &frameEnd) ||
+                                frameEnd > [rawData length])
+                            {
+                                stopFrames = YES;
+                            }
                             else
                             {
-                                memcpy( ptr, (unsigned char*) [rawData bytes] + range.location, range.length);
-                                [self addFrame: [NSMutableData dataWithBytesNoCopy: ptr length: range.length freeWhenDone: YES]];
+                                void *ptr = malloc(frameLength);
+                                if (ptr)
+                                {
+                                    memcpy(ptr, (const unsigned char *)[rawData bytes] + frameOffset, frameLength);
+                                    [self addFrame:[NSMutableData dataWithBytesNoCopy:ptr length:frameLength freeWhenDone:YES]];
+                                }
+                                else
+                                    NSLog(@"****** NOT ENOUGH MEMORY ! UPGRADE TO OSIRIX 64-BIT");
                             }
                         }
-                        else
-                            NSLog( @"****** NOT ENOUGH MEMORY ! UPGRADE TO OSIRIX 64-BIT");
+                        @catch (NSException *exception) {
+                            NSLog(@"%@", exception);
+                            stopFrames = YES;
+                        }
+                        @finally {
+                            [subPool release];
+                        }
+                        if (stopFrames)
+                            break;
                     }
-                    @catch (NSException *exception) {
-                        NSLog( @"%@", exception);
-                    }
-                    @finally {
-                        [subPool release];
-                    }
-                    
                 }
             }
         }

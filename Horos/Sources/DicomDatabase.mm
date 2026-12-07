@@ -3042,46 +3042,55 @@ static BOOL protectionAgainstReentry = NO;
                                  */
                                 
                                 unsigned short dash = 0x2D2D;
-                                NSData *dashData =[NSData dataWithBytes:&dash length:2];
+                                NSData *dashData = [NSData dataWithBytes:&dash length:2];
                                 NSRange boundaryRange = [data rangeOfData:dashData options:0 range:NSMakeRange(0, dataLength)];
                                 NSUInteger lastBoundaryLocation = boundaryRange.location;
-                                if ((lastBoundaryLocation != NSNotFound) && (lastBoundaryLocation < dataLength - 75))
+                                if ((lastBoundaryLocation != NSNotFound) && (dataLength > 75) && (lastBoundaryLocation < dataLength - 75))
                                 {
                                     unsigned short CRLF = 0x0A0D;
-                                    NSData *CRLFData =[NSData dataWithBytes:&CRLF length:2];
+                                    NSData *CRLFData = [NSData dataWithBytes:&CRLF length:2];
                                     NSRange firstBoundaryCRLFRange = [data rangeOfData:CRLFData options:0 range:NSMakeRange(boundaryRange.location, 75)];
-                                    if (firstBoundaryCRLFRange.location != NSNotFound)
+                                    if (firstBoundaryCRLFRange.location != NSNotFound && firstBoundaryCRLFRange.location > lastBoundaryLocation)
                                     {
                                         NSData *boundaryData = [data subdataWithRange:NSMakeRange(lastBoundaryLocation, firstBoundaryCRLFRange.location - lastBoundaryLocation)];
-                                        NSUInteger boundaryLength=[boundaryData length];
+                                        NSUInteger boundaryLength = [boundaryData length];
                                         NSData *DICMData = [@"DICM" dataUsingEncoding:NSASCIIStringEncoding];
-                                        NSRange DICMRange;
-                                        NSRange dataRange;
-                                        NSUInteger datasetOffset;
-                                        while (lastBoundaryLocation < dataLength)
+                                        while (boundaryLength > 0 && lastBoundaryLocation < dataLength)
                                         {
-                                            dataRange.location = lastBoundaryLocation;
-                                            dataRange.length   = dataLength-lastBoundaryLocation;
+                                            NSRange dataRange = NSMakeRange(lastBoundaryLocation, dataLength - lastBoundaryLocation);
                                             applicationDicomRange = [data rangeOfData:applicationDicom options:0 range:dataRange];
-                                            if (applicationDicomRange.location==NSNotFound) lastBoundaryLocation = dataLength;
-                                            else
+                                            if (applicationDicomRange.location == NSNotFound)
+                                                break;
+
+                                            NSRange DICMRange = [data rangeOfData:DICMData options:0 range:dataRange];
+                                            if (DICMRange.location == NSNotFound)
+                                                break;
+
+                                            if (lastBoundaryLocation > dataLength - boundaryLength)
+                                                break;
+                                            NSUInteger searchStart = lastBoundaryLocation + boundaryLength;
+                                            boundaryRange = [data rangeOfData:boundaryData
+                                                                       options:0
+                                                                         range:NSMakeRange(searchStart, dataLength - searchStart)];
+                                            if (boundaryRange.location == NSNotFound)
+                                                break;
+
+                                            if (DICMRange.location >= 128 &&
+                                                DICMRange.location > applicationDicomRange.location &&
+                                                boundaryRange.location >= 2)
                                             {
-                                                DICMRange = [data rangeOfData:DICMData options:0 range:dataRange];
-                                                if (DICMRange.location==NSNotFound) lastBoundaryLocation = dataLength;
-                                                else
+                                                NSUInteger datasetOffset = DICMRange.location - 128;
+                                                NSUInteger datasetEnd = boundaryRange.location - 2;
+                                                if (datasetEnd > datasetOffset && datasetEnd <= dataLength)
                                                 {
-                                                    
-                                                    boundaryRange = [data rangeOfData:boundaryData options:0 range:NSMakeRange(lastBoundaryLocation+boundaryLength, dataLength - lastBoundaryLocation - boundaryLength)];
-                                                    if (boundaryRange.location != NSNotFound) lastBoundaryLocation = dataLength;
-                                                    if ((DICMRange.location > applicationDicomRange.location) && (boundaryRange.location > DICMRange.location))
-                                                    {
-                                                        //write dicom file
-                                                        datasetOffset=DICMRange.location - 128;
-                                                        dicomFileCreated=[[data subdataWithRange:NSMakeRange(datasetOffset,boundaryRange.location - 2 - datasetOffset)]writeToFile:[self.incomingDirPath stringByAppendingPathComponent:[[NSUUID UUID]UUIDString]] atomically:NO];
-                                                    }
-                                                    lastBoundaryLocation=boundaryRange.location;
+                                                    dicomFileCreated = [[data subdataWithRange:NSMakeRange(datasetOffset, datasetEnd - datasetOffset)]
+                                                        writeToFile:[self.incomingDirPath stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]]
+                                                         atomically:NO];
                                                 }
                                             }
+                                            if (boundaryRange.location <= lastBoundaryLocation)
+                                                break;
+                                            lastBoundaryLocation = boundaryRange.location;
                                         }
                                     }
                                 }

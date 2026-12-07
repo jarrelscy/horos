@@ -100,52 +100,31 @@ void signal_EXC(int sig_num)
 - (id) initWithData:(NSData *)data
 {
     id object = nil;
-    
-	if (self = [super init])
+
+    if ((self = [super init]))
     {
-        @synchronized( signalCatch)
+        if (data != nil && data.length > 0)
         {
-            signal( SIGBUS , signal_EXC);
-            signal( SIGFPE , signal_EXC);
-            
-            if( sigsetjmp( mark, 1) != 0)
+            dicomData = [data mutableCopy];
+            if (dicomData != nil)
             {
-                // signal catch
-                NSLog( @"%@", [NSThread callStackSymbols]);
-            }
-            else
-            {        
-                void *ptr = malloc( data.length);
-                if( ptr)
+                _ptr = (unsigned char *)[dicomData bytes];
+                if (![self determineTransferSyntax])
                 {
-                    memcpy( ptr, data.bytes, data.length);
-                    
-                    void *tempPtr = malloc( data.length);
-                    if( tempPtr)
-                    {
-                        free( tempPtr);
-                        
-                        dicomData = [[NSMutableData alloc] initWithBytesNoCopy: ptr length: data.length freeWhenDone: YES];
-                        _ptr = (unsigned char *)[dicomData bytes];
-                        
-                        if (![self determineTransferSyntax])
-                            [dicomData release];
-                        else
-                            object = self;
-                    }
-                    else
-                        free( ptr);
+                    [dicomData release];
+                    dicomData = nil;
+                }
+                else
+                {
+                    object = self;
                 }
             }
-            
-            signal( SIGBUS, SIG_DFL);
-            signal( SIGFPE, SIG_DFL);
         }
-	}
-    
-    if( object == nil)
+    }
+
+    if (object == nil)
         [self autorelease];
-    
+
     return object;
 }
 
@@ -329,10 +308,10 @@ void signal_EXC(int sig_num)
 - (unsigned short)nextUnsignedShort{
 	NSException *exception = [self testForLength:2];
 	if (!exception) {
-		unsigned short *x;
-		x = (unsigned short *)(_ptr + position);
+		unsigned short val = 0;
+		memcpy(&val, _ptr + position, sizeof(val));
 		position += 2;
-		return ([self isLittleEndian]) ? NSSwapLittleShortToHost(*x) : NSSwapBigShortToHost(*x) ;
+		return ([self isLittleEndian]) ? NSSwapLittleShortToHost(val) : NSSwapBigShortToHost(val);
 	}
 	
 	else 
@@ -345,10 +324,10 @@ void signal_EXC(int sig_num)
 - (short)nextSignedShort{
 	NSException *exception = [self testForLength:2];
 	if (!exception) {
-		signed short *x;
-		x = (signed short *)(_ptr + position);
+		unsigned short val = 0;
+		memcpy(&val, _ptr + position, sizeof(val));
 		position += 2;
-		return (signed short)(([self isLittleEndian]) ? NSSwapLittleShortToHost(*x) : NSSwapBigShortToHost(*x)) ;
+		return (signed short)(([self isLittleEndian]) ? NSSwapLittleShortToHost(val) : NSSwapBigShortToHost(val));
 	}
 	else 
 		[exception raise];
@@ -358,11 +337,10 @@ void signal_EXC(int sig_num)
 - (unsigned int)nextUnsignedLong{
 	NSException *exception = [self testForLength:4];
 	if (!exception) {
-		int size = 4;
-		unsigned int *x;
-		x = (unsigned int *)(_ptr + position);
-		position += size;
-		return (unsigned int)([self isLittleEndian]) ? NSSwapLittleIntToHost(*x) : NSSwapBigIntToHost(*x) ;
+		unsigned int val = 0;
+		memcpy(&val, _ptr + position, sizeof(val));
+		position += 4;
+		return (unsigned int)([self isLittleEndian] ? NSSwapLittleIntToHost(val) : NSSwapBigIntToHost(val));
 	}
 	else 
 		[exception raise];
@@ -372,11 +350,10 @@ void signal_EXC(int sig_num)
 - (int)nextSignedLong{
 	NSException *exception = [self testForLength:4];
 	if (!exception) {
-		int size = 4;
-		signed int *x;
-		x = (signed int *)(_ptr + position);
-		position += size;
-		return (signed int)([self isLittleEndian]) ? NSSwapLittleIntToHost(*x) : NSSwapBigIntToHost(*x) ;
+		unsigned int val = 0;
+		memcpy(&val, _ptr + position, sizeof(val));
+		position += 4;
+		return (signed int)([self isLittleEndian] ? NSSwapLittleIntToHost(val) : NSSwapBigIntToHost(val));
 	}
 	else 
 		[exception raise];
@@ -386,11 +363,10 @@ void signal_EXC(int sig_num)
 - (unsigned long long)nextUnsignedLongLong{
 	NSException *exception = [self testForLength:8];
 	if (!exception) {
-		int size = 8;
-		unsigned long long *x;
-		x = (unsigned long long *)(_ptr + position);
-		position += size;
-		return (unsigned  long long)([self isLittleEndian]) ? NSSwapLittleLongLongToHost(*x) : NSSwapBigLongLongToHost(*x) ;
+		unsigned long long val = 0;
+		memcpy(&val, _ptr + position, sizeof(val));
+		position += 8;
+		return (unsigned long long)([self isLittleEndian] ? NSSwapLittleLongLongToHost(val) : NSSwapBigLongLongToHost(val));
 	}
 	else 
 		[exception raise];
@@ -1048,7 +1024,12 @@ void signal_EXC(int sig_num)
 				if (group == 0  && element == 0) {
 					//try next tag
 					vl = [self nextUnsignedLong];
-					position += vl;
+					if (position < 0 || (NSUInteger)position > [dicomData length] ||
+					    (NSUInteger)vl > [dicomData length] - (NSUInteger)position)
+					{
+						return NO;
+					}
+					position += (int)vl;
 					group = [self nextUnsignedShort];
 					element = [self nextUnsignedShort];
 				}
@@ -1083,31 +1064,22 @@ void signal_EXC(int sig_num)
 
 - (NSException *)testForLength: (int)elementLength
 {
-	if (position + elementLength > [dicomData length] || elementLength < 0 || position < 0)
+	NSUInteger dataLen = [dicomData length];
+	if (elementLength < 0 || position < 0 ||
+	    (NSUInteger)position > dataLen ||
+	    (NSUInteger)elementLength > dataLen - (NSUInteger)position)
     {
-		NSArray *keys = [NSArray arrayWithObjects:@"position", @"elementLength", @"dataLength", nil];
-		NSArray *objects = [NSArray arrayWithObjects:[NSNumber numberWithInt:position], [NSNumber numberWithInt:elementLength], [NSNumber numberWithInt:(int)[dicomData length]], nil];
-	
-		NSDictionary *userInfo =  [NSDictionary dictionaryWithObjects:objects forKeys:keys];
+		NSDictionary *userInfo = [NSDictionary dictionaryWithObjectsAndKeys:
+		                          [NSNumber numberWithInt:position], @"position",
+		                          [NSNumber numberWithInt:elementLength], @"elementLength",
+		                          [NSNumber numberWithUnsignedInteger:dataLen], @"dataLength",
+		                          nil];
 		if (DCMDEBUG)
 			NSLog(@"error Info: %@", [userInfo description]);
-        
-        
-        
-		return [NSException exceptionWithName:@"DCMInvalidLengthException" reason:@"Length of element exceeds length remaining in data." userInfo:userInfo];
+		return [NSException exceptionWithName:@"DCMInvalidLengthException"
+		                               reason:@"Length of element exceeds length remaining in data."
+		                             userInfo:userInfo];
 	}
-    
-    if( elementLength > 100)
-    {
-        void *ptr = malloc( elementLength + 1024);
-        if( ptr == nil)
-        {
-            NSLog( @"****** NOT ENOUGH MEMORY ! UPGRADE TO OSIRIX 64-BIT");
-            return [NSException exceptionWithName: @"Not Enough Memory" reason: @"Not Enough Memory - Upgrade to OsiriX 64-bit." userInfo: nil];
-        }
-        else free( ptr);
-    }
-    
 	return nil;
 }
 

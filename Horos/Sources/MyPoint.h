@@ -42,7 +42,7 @@
 
 /** \brief Wrapper for NSPoint */
 
-@interface MyPoint : NSObject<NSCoding> {
+@interface MyPoint : NSObject<NSSecureCoding, NSCopying> {
 	NSPoint pt;
 }
 

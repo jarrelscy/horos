@@ -60,18 +60,32 @@
 	return self;
 }
 
++ (BOOL)supportsSecureCoding
+{
+	return YES;
+}
+
 - (id)initWithCoder:(NSCoder*)coder
 {
-	self = [super init];
-	
-    pt = NSPointFromString([coder decodeObject]);
-	
+	if ((self = [super init])) {
+		if ([coder allowsKeyedCoding]) {
+			NSString *ptStr = [coder decodeObjectOfClass:[NSString class] forKey:@"pt"];
+			pt = ptStr ? NSPointFromString(ptStr) : NSZeroPoint;
+		} else {
+			id obj = [coder decodeObject];
+			pt = [obj isKindOfClass:[NSString class]] ? NSPointFromString(obj) : NSZeroPoint;
+		}
+	}
 	return self;
 }
 
 - (void)encodeWithCoder:(NSCoder*)coder
 {
-	[coder encodeObject:NSStringFromPoint(pt)];
+	if ([coder allowsKeyedCoding]) {
+		[coder encodeObject:NSStringFromPoint(pt) forKey:@"pt"];
+	} else {
+		[coder encodeObject:NSStringFromPoint(pt)];
+	}
 }
 
 - (id)copyWithZone:(NSZone*)zone

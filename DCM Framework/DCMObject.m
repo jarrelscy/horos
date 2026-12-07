@@ -3,7 +3,7 @@
  
  Horos is free software: you can redistribute it and/or modify
  it under the terms of the GNU Lesser General Public License as published by
- the Free Software Foundation, Êversion 3 of the License.
+ the Free Software Foundation, ÃŠversion 3 of the License.
  
  The Horos Project was based originally upon the OsiriX Project which at the time of
  the code fork was licensed as a LGPL project.  However, not all of the the source-code
@@ -15,24 +15,24 @@
  
  Horos is distributed in the hope that it will be useful, but
  WITHOUT ANY WARRANTY EXPRESS OR IMPLIED, INCLUDING ANY WARRANTY OF
- MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE OR USE. ÊSee the
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE OR USE. ÃŠSee the
  GNU Lesser General Public License for more details.
  
  You should have received a copy of the GNU Lesser General Public License
- along with Horos. ÊIf not, see http://www.gnu.org/licenses/lgpl.html
+ along with Horos. ÃŠIf not, see http://www.gnu.org/licenses/lgpl.html
  
  Prior versions of this file were published by the OsiriX team pursuant to
  the below notice and licensing protocol.
  ============================================================================
- Program: Ê OsiriX
- ÊCopyright (c) OsiriX Team
- ÊAll rights reserved.
- ÊDistributed under GNU - LGPL
- Ê
- ÊSee http://www.osirix-viewer.com/copyright.html for details.
- Ê Ê This software is distributed WITHOUT ANY WARRANTY; without even
- Ê Ê the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
- Ê Ê PURPOSE.
+ Program: ÃŠ OsiriX
+ ÃŠCopyright (c) OsiriX Team
+ ÃŠAll rights reserved.
+ ÃŠDistributed under GNU - LGPL
+ ÃŠ
+ ÃŠSee http://www.osirix-viewer.com/copyright.html for details.
+ ÃŠ ÃŠ This software is distributed WITHOUT ANY WARRANTY; without even
+ ÃŠ ÃŠ the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+ ÃŠ ÃŠ PURPOSE.
  ============================================================================*/
 
 #import "DCMObject.h"
@@ -767,9 +767,14 @@ PixelRepresentation
 {
 	NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
 	BOOL readingMetaHeader = NO;
-	int endMetaHeaderPosition = 0;					
-	BOOL undefinedLength = lengthToRead == 0xFFFFFFFF;	
-	int endByteOffset= (undefinedLength) ? 0xFFFFFFFF : *byteOffset + lengthToRead - 1;
+	int64_t endMetaHeaderPosition = 0;
+	BOOL undefinedLength = ((uint32_t)lengthToRead == 0xFFFFFFFFU);
+	if (!undefinedLength && lengthToRead < 0) {
+		[pool release];
+		*byteOffset = -1;
+		return *byteOffset;
+	}
+	int64_t endByteOffset = undefinedLength ? INT64_MAX : ((int64_t)*byteOffset + (int64_t)lengthToRead - 1);
 	BOOL isExplicit = [[dicomData transferSyntaxInUse] isExplicit];
 	unsigned dicomDataLength = [dicomData length];
 	BOOL forImplicitUseOW = NO;
@@ -779,7 +784,7 @@ PixelRepresentation
     
 	@try
 	{
-		while ((undefinedLength || *byteOffset < endByteOffset))
+		while ((undefinedLength || (int64_t)*byteOffset < endByteOffset))
 		{
             if( previousByteOffset != -1 && previousByteOffset ==  *byteOffset)
             {
@@ -973,7 +978,7 @@ PixelRepresentation
                         readingMetaHeader = YES;
                         if (DCMDEBUG)
                             NSLog(@"metaheader length : %d", [[attr value] intValue]);
-                        endMetaHeaderPosition = [[attr value] intValue] + *byteOffset;
+                        endMetaHeaderPosition = (int64_t)[[attr value] intValue] + (int64_t)*byteOffset;
                         [dicomData startReadingMetaHeader];
                     }
                     //0002,0010 == TransferSyntaxUID
@@ -1035,15 +1040,20 @@ PixelRepresentation
 
 - (int) readNewSequenceAttribute:(DCMAttribute *)attr dicomData:(DCMDataContainer *)dicomData byteOffset:(int *)byteOffset lengthToRead:(int)lengthToRead specificCharacterSet:(DCMCharacterSet *)aSpecificCharacterSet{
 
-	BOOL undefinedLength = lengthToRead == 0xFFFFFFFF;
-	int endByteOffset = (undefinedLength) ? 0xFFFFFFFF : *byteOffset+lengthToRead-1;
+	BOOL undefinedLength = ((uint32_t)lengthToRead == 0xFFFFFFFFU);
+	if (!undefinedLength && lengthToRead < 0) {
+		*byteOffset = -1;
+		return *byteOffset;
+	}
+	int64_t endByteOffset = undefinedLength ? INT64_MAX : ((int64_t)*byteOffset + (int64_t)lengthToRead - 1);
 	NSException *myException;
 	@try {
 		if (DCMDEBUG)
 			NSLog(@"Read newSequence:%@  lengthtoRead:%d byteOffset:%d, characterSet: %@", [attr description], lengthToRead, *byteOffset, [aSpecificCharacterSet characterSet] );
-		while (undefinedLength || *byteOffset < endByteOffset)
+		while ((undefinedLength || (int64_t)*byteOffset < endByteOffset) && [dicomData dataRemaining])
         {
 			NSAutoreleasePool *subPool = [[NSAutoreleasePool alloc] init];
+			BOOL stopSequence = NO;
             
             @try {
                 int itemStartOffset=*byteOffset;
@@ -1059,16 +1069,20 @@ PixelRepresentation
                     if (DCMDEBUG)
                         NSLog(@"SequenceDelimitationItem");
     //System.err.println("readNewSequenceAttribute: SequenceDelimitationItem");
-                    break;
+                    stopSequence = YES;
                 }
                 else if ([tag.stringValue isEqualToString:[sharedTagForNameDictionary objectForKey:@"Item"]]) {
                     if (DCMDEBUG)
                         NSLog(@"New Item");
+                    int prevOffset = *byteOffset;
                     DCMObject *object = [[[[self class] alloc] initWithDataContainer:dicomData lengthToRead:(int)vl byteOffset:byteOffset characterSet:specificCharacterSet decodingPixelData:NO] autorelease];
                     object.isSequence = YES;
                     [(DCMSequenceAttribute *)attr  addItem:object offset:itemStartOffset];
                     if (DCMDEBUG)
                         NSLog(@"end New Item");
+                    if (*byteOffset < 0 || (*byteOffset <= prevOffset && ![dicomData dataRemaining])) {
+                        stopSequence = YES;
+                    }
                 }
                 else {
                     myException = [NSException exceptionWithName:@"DCM Bad Tag"  reason:@"(not Item or Sequence Delimiter) in Sequence at byte offset " userInfo:nil];
@@ -1077,16 +1091,18 @@ PixelRepresentation
             }
             @catch( NSException *e) {
                 NSLog( @"%@", e);
-//                break; // Horos bug #210 provided to OP, but OP stopped responding to email
+                stopSequence = YES;
             }
             @finally {
                 [subPool release];
             }
+            if (stopSequence)
+                break;
 		}
 		
 		
 	} @catch( NSException *localException) {
-		NSLog(@"Error");
+		NSLog(@"Error: %@", localException);
 		*byteOffset = -1;
 	}
 		return *byteOffset;
