@@ -5,13 +5,16 @@ export PATH="$PATH:/opt/local/bin:/opt/local/sbin:/opt/homebrew/bin/:$HOME/.loca
 path="$( cd "$(dirname "${BASH_SOURCE[0]}")" && pwd )/$(basename "${BASH_SOURCE[0]}")"
 # Backport of https://github.com/eigenteam/eigen-git-mirror/commit/a1292395d
 eigen_patch="$(dirname "$path")/Eigen-3.3.4-Clang-21.patch"
+vtk_sec_patch="$(dirname "$path")/VTK-8.2.0-Security.patch"
 cd "$TARGET_NAME"; pwd
 
 env=$(env|sort|grep -v 'LLBUILD_BUILD_ID=\|LLBUILD_LANE_ID=\|LLBUILD_TASK_ID=\|Apple_PubSub_Socket_Render=\|DISPLAY=\|SHLVL=\|SSH_AUTH_SOCK=\|SECURITYSESSIONID=')
-hash="$(git describe --always --tags --dirty) $(md5 -q "$path")-$(md5 -q "$eigen_patch")-$(md5 -qs "$env")"
+hash="$(git describe --always --tags --dirty) $(md5 -q "$path")-$(md5 -q "$eigen_patch")-$(md5 -q "$vtk_sec_patch")-$(md5 -qs "$env")"
 
 set -e; set -o xtrace
 
+source_dir="$PROJECT_DIR/$TARGET_NAME"
+compat_source_dir="$TARGET_TEMP_DIR/PatchedSource"
 cmake_dir="$TARGET_TEMP_DIR/CMake"
 install_dir="$TARGET_TEMP_DIR/Install"
 
@@ -33,15 +36,20 @@ command -v git-lfs >/dev/null 2>&1 || { echo >&2 "error: building $TARGET_NAME r
 
 mv "$cmake_dir" "$cmake_dir.tmp"
 [ -d "$install_dir" ] && mv "$install_dir" "$install_dir.tmp"
-rm -Rf "$cmake_dir.tmp" "$install_dir.tmp"
+rm -Rf "$cmake_dir.tmp" "$install_dir.tmp" "$compat_source_dir"
 mkdir -p "$cmake_dir"; cd "$cmake_dir"
+
+# Apply security backports (vtklz4 CVE-2021-3520, vtkpng CVE-2019-7317,
+# vtktiff CVE-2018-8905 / CVE-2018-19210 / CVE-2023-52356) to a build-only copy.
+ditto "$source_dir" "$compat_source_dir"
+/usr/bin/patch --silent -d "$compat_source_dir" -p0 < "$vtk_sec_patch"
 
 eigen_compat_dir="$cmake_dir/compat-eigen"
 mkdir -p "$eigen_compat_dir"
-ditto "$PROJECT_DIR/$TARGET_NAME/ThirdParty/eigen/vtkeigen/eigen" "$eigen_compat_dir/Eigen"
+ditto "$compat_source_dir/ThirdParty/eigen/vtkeigen/eigen" "$eigen_compat_dir/Eigen"
 /usr/bin/patch --silent -d "$eigen_compat_dir" -p0 < "$eigen_patch"
 
-args=("$PROJECT_DIR/$TARGET_NAME") # -G Xcode
+args=("$compat_source_dir")
 cfs=( -w -fvisibility=default )
 cxxfs=( -w -fvisibility=default )
 
@@ -53,7 +61,6 @@ args+=(-DVTK_USE_SYSTEM_EIGEN=ON)
 args+=(-DEIGEN3_INCLUDE_DIR="$eigen_compat_dir")
 args+=(-DVTK_USE_X:BOOL=OFF)
 args+=(-DVTK_USE_COCOA:BOOL=ON)
-#args+=(-DVTK_USE_64BITS_IDS=ON) 
 args+=(-DBUILD_DOCUMENTATION=OFF)
 args+=(-DBUILD_EXAMPLES=OFF)
 args+=(-DBUILD_SHARED_LIBS=OFF)
@@ -65,8 +72,6 @@ args+=(-DCMAKE_OSX_ARCHITECTURES="$ARCHS")
 args+=(-DVTK_USE_SYSTEM_ZLIB:BOOL=ON)
 args+=(-DVTK_USE_SYSTEM_EXPAT=ON)
 args+=(-DVTK_USE_SYSTEM_LIBXML2=ON)
-
-# args+=(-DCMAKE_VERBOSE_MAKEFILE:BOOL=ON)
 
 [ "$CONFIGURATION" == 'Release' ] && args+=( -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE=-O3 )
 
@@ -87,14 +92,12 @@ args+=(-DModule_vtktiff=ON)
 args+=(-DCMAKE_INSTALL_PREFIX="$install_dir")
 args+=(-DVTK_INSTALL_INCLUDE_DIR="include")
 
-args+=(-DCMAKE_IGNORE_PATH="/opt/local/include;/opt/local/lib")
+args+=(-DCMAKE_IGNORE_PATH="/opt/local/include;/opt/local/lib;/opt/homebrew/include;/opt/homebrew/lib")
 
 if [ ! -z "$CLANG_CXX_LIBRARY" ] && [ "$CLANG_CXX_LIBRARY" != 'compiler-default' ]; then
-#    args+=(-DCMAKE_XCODE_ATTRIBUTE_CLANG_CXX_LIBRARY="$CLANG_CXX_LIBRARY")
     cxxfs+=(-stdlib="$CLANG_CXX_LIBRARY")
 fi
 if [ ! -z "$CLANG_CXX_LANGUAGE_STANDARD" ]; then
-#    args+=(-DCMAKE_XCODE_ATTRIBUTE_CLANG_CXX_LANGUAGE_STANDARD="$CLANG_CXX_LANGUAGE_STANDARD")
     cxxstd="$CLANG_CXX_LANGUAGE_STANDARD"
     if [ "$cxxstd" = "c++0x" ]; then
         cxxstd="c++11"

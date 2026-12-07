@@ -1,0 +1,78 @@
+--- Modules/ThirdParty/TIFF/src/itktiff/tif_lzw.c
++++ Modules/ThirdParty/TIFF/src/itktiff/tif_lzw.c
+@@ -723,22 +723,30 @@
+          */
+         sp->dec_codep = codep;
+         do {
+           codep = codep->next;
+-        } while (codep->length > occ);
++        } while (codep != NULL && codep->length > occ);
++        if (codep == NULL) {
++          TIFFErrorExt(tif->tif_clientdata, module,
++              "Corrupted LZW table at scanline %d", tif->tif_row);
++          return (0);
++        }
+         sp->dec_restart = occ;
+         tp = op + occ;
+         do  {
+           *--tp = codep->value;
+           codep = codep->next;
+-        }  while (--occ);
++        }  while (--occ && codep != NULL);
+         break;
+       }
+       assert(occ >= codep->length);
+-      op += codep->length, occ -= codep->length;
+-      tp = op;
+-      do {
+-        *--tp = codep->value;
+-      } while( (codep = codep->next) != NULL );
++      {
++        uint8 *op_start = op;
++        op += codep->length, occ -= codep->length;
++        tp = op;
++        do {
++          *--tp = codep->value;
++        } while( (codep = codep->next) != NULL && tp > op_start );
++      }
+     } else
+       *op++ = code, occ--;
+   }
+--- Modules/ThirdParty/TIFF/src/itktiff/tif_dirwrite.c
++++ Modules/ThirdParty/TIFF/src/itktiff/tif_dirwrite.c
+@@ -1807,14 +1807,16 @@
+    */
+   if (n>3)
+     n=3;
++  if (tif->tif_dir.td_transferfunction[0] == NULL)
++    return(1);
+   if (n==3)
+   {
+-    if (!_TIFFmemcmp(tif->tif_dir.td_transferfunction[0],tif->tif_dir.td_transferfunction[2],m*sizeof(uint16)))
++    if (tif->tif_dir.td_transferfunction[2] == NULL || !_TIFFmemcmp(tif->tif_dir.td_transferfunction[0],tif->tif_dir.td_transferfunction[2],m*sizeof(uint16)))
+       n=2;
+   }
+   if (n==2)
+   {
+-    if (!_TIFFmemcmp(tif->tif_dir.td_transferfunction[0],tif->tif_dir.td_transferfunction[1],m*sizeof(uint16)))
++    if (tif->tif_dir.td_transferfunction[1] == NULL || !_TIFFmemcmp(tif->tif_dir.td_transferfunction[0],tif->tif_dir.td_transferfunction[1],m*sizeof(uint16)))
+       n=1;
+   }
+   if (n==0)
+--- Modules/ThirdParty/TIFF/src/itktiff/tif_getimage.c
++++ Modules/ThirdParty/TIFF/src/itktiff/tif_getimage.c
+@@ -2809,6 +2809,14 @@
+      * a full tile configuration afterwards.
+      */
+ 
++    /* CVE-2023-52356: prevent uint32 underflow when row/col >= image dimensions */
++    if( row >= img.height || col >= img.width )
++    {
++        TIFFErrorExt(tif->tif_clientdata, TIFFFileName(tif),
++                     "Invalid row/col passed to TIFFReadRGBATile().");
++        TIFFRGBAImageEnd(&img);
++        return (0);
++    }
+     if( row + tile_ysize > img.height )
+         read_ysize = img.height - row;
+     else

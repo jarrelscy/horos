@@ -422,10 +422,6 @@
 		59F5F3FA11F476030047A90D /* N2ImageButtonCell.mm in Sources */ = {isa = PBXBuildFile; fileRef = 59F5F3F811F476030047A90D /* N2ImageButtonCell.mm */; };
 		59F5F4EC11F485CC0047A90D /* BrowserController+Activity.h in Headers */ = {isa = PBXBuildFile; fileRef = 59F5F4EA11F485CC0047A90D /* BrowserController+Activity.h */; };
 		59F5F4ED11F485CC0047A90D /* BrowserController+Activity.mm in Sources */ = {isa = PBXBuildFile; fileRef = 59F5F4EB11F485CC0047A90D /* BrowserController+Activity.mm */; };
-		59FB64391230EE4100EBA136 /* libfreetypeOsiriX.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 59FB64341230EE4100EBA136 /* libfreetypeOsiriX.a */; };
-		59FB643A1230EE4100EBA136 /* libgifOsiriX.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 59FB64351230EE4100EBA136 /* libgifOsiriX.a */; };
-		59FB643B1230EE4100EBA136 /* libmingOsiriX.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 59FB64361230EE4100EBA136 /* libmingOsiriX.a */; };
-		59FB643C1230EE4100EBA136 /* libpng12OsiriX.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 59FB64371230EE4100EBA136 /* libpng12OsiriX.a */; };
 		59FB64DD1231295400EBA136 /* NSUserDefaultsController+N2.mm in Sources */ = {isa = PBXBuildFile; fileRef = 5997899111B7B48E002DB107 /* NSUserDefaultsController+N2.mm */; };
 		59FB654F12312D8900EBA136 /* weasis in Resources */ = {isa = PBXBuildFile; fileRef = 59FB652912312D8900EBA136 /* weasis */; };
 		5F200F8024292385003EC23E /* dciodvfy in Resources */ = {isa = PBXBuildFile; fileRef = 844003990E8CF99500A00EBD /* dciodvfy */; };
@@ -3655,10 +3651,6 @@
 		59F5F3F811F476030047A90D /* N2ImageButtonCell.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = N2ImageButtonCell.mm; sourceTree = "<group>"; };
 		59F5F4EA11F485CC0047A90D /* BrowserController+Activity.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = "BrowserController+Activity.h"; sourceTree = "<group>"; };
 		59F5F4EB11F485CC0047A90D /* BrowserController+Activity.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = "BrowserController+Activity.mm"; sourceTree = "<group>"; };
-		59FB64341230EE4100EBA136 /* libfreetypeOsiriX.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libfreetypeOsiriX.a; path = Binaries/Ming/libfreetypeOsiriX.a; sourceTree = "<group>"; };
-		59FB64351230EE4100EBA136 /* libgifOsiriX.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libgifOsiriX.a; path = Binaries/Ming/libgifOsiriX.a; sourceTree = "<group>"; };
-		59FB64361230EE4100EBA136 /* libmingOsiriX.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libmingOsiriX.a; path = Binaries/Ming/libmingOsiriX.a; sourceTree = "<group>"; };
-		59FB64371230EE4100EBA136 /* libpng12OsiriX.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libpng12OsiriX.a; path = Binaries/Ming/libpng12OsiriX.a; sourceTree = "<group>"; };
 		59FB64771231101B00EBA136 /* mingpp.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = mingpp.h; path = Binaries/Ming/mingpp.h; sourceTree = "<group>"; };
 		59FB647D1231106000EBA136 /* ming.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ming.h; path = Binaries/Ming/ming.h; sourceTree = "<group>"; };
 		59FB652912312D8900EBA136 /* weasis */ = {isa = PBXFileReference; lastKnownFileType = folder; name = weasis; path = Binaries/weasis; sourceTree = SOURCE_ROOT; };
@@ -5737,10 +5729,6 @@
 				AB724FF20ADE6ECB00A212A0 /* libz.dylib in Frameworks */,
 				CE8D062C0FD8733C00165DDE /* Accelerate.framework in Frameworks */,
 				84DE8CD311AC227B0029396D /* WebKit.framework in Frameworks */,
-				59FB64391230EE4100EBA136 /* libfreetypeOsiriX.a in Frameworks */,
-				59FB643A1230EE4100EBA136 /* libgifOsiriX.a in Frameworks */,
-				59FB643B1230EE4100EBA136 /* libmingOsiriX.a in Frameworks */,
-				59FB643C1230EE4100EBA136 /* libpng12OsiriX.a in Frameworks */,
 				7152C52F1D1D7BFF005526D8 /* DCM.framework in Frameworks */,
 			);
 		};
@@ -6157,10 +6145,6 @@
 		59FB64331230EE2F00EBA136 /* Ming */ = {
 			isa = PBXGroup;
 			children = (
-				59FB64341230EE4100EBA136 /* libfreetypeOsiriX.a */,
-				59FB64351230EE4100EBA136 /* libgifOsiriX.a */,
-				59FB64361230EE4100EBA136 /* libmingOsiriX.a */,
-				59FB64371230EE4100EBA136 /* libpng12OsiriX.a */,
 				59FB647D1231106000EBA136 /* ming.h */,
 				59FB64771231101B00EBA136 /* mingpp.h */,
 			);
@@ -13346,6 +13330,7 @@
 					FeedbackReporter,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_PREFIX).horos";
+				CLANG_CXX_LANGUAGE_STANDARD = "c++14";
 				PRODUCT_NAME = Horos;
 				RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION = YES;
 				SKIP_INSTALL = NO;
@@ -13440,7 +13425,6 @@
 				GCC_PREFIX_HEADER = Decompress/prefix.pch;
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
-					Binaries/Ming,
 					$CONFIGURATION_TEMP_DIR/GDCM.build/Install/wlib,
 					$CONFIGURATION_TEMP_DIR/OpenJPEG.build/Install/lib,
 					$CONFIGURATION_TEMP_DIR/CharLS.build/Install/lib,
@@ -13452,6 +13436,7 @@
 					"-lCharLS",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_PREFIX).decompress";
+				CLANG_CXX_LANGUAGE_STANDARD = "c++14";
 				PRODUCT_NAME = Decompress;
 				SYSTEM_HEADER_SEARCH_PATHS = (
 					$CONFIGURATION_TEMP_DIR/OpenJPEG.build/Install/include,
@@ -13459,7 +13444,6 @@
 					$CONFIGURATION_TEMP_DIR/CharLS.build/Install/include,
 					$CONFIGURATION_TEMP_DIR/GDCM.build/Install/include,
 					$CONFIGURATION_TEMP_DIR/VTK.build/Install/include,
-					Binaries/Ming,
 				);
 				USER_HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -13483,6 +13467,7 @@
 				INSTALL_PATH = "@executable_path/../Frameworks";
 				OTHER_CFLAGS = "-fvisibility=default";
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_PREFIX).api";
+				CLANG_CXX_LANGUAGE_STANDARD = "c++14";
 				PRODUCT_NAME = Horos;
 			};
 			name = Release;
@@ -13746,6 +13731,7 @@
 					FeedbackReporter,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_PREFIX).horos";
+				CLANG_CXX_LANGUAGE_STANDARD = "c++14";
 				PRODUCT_NAME = Horos;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION = YES;
@@ -13874,6 +13860,7 @@
 				INSTALL_PATH = "@executable_path/../Frameworks";
 				OTHER_CFLAGS = "-fvisibility=default";
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_PREFIX).api";
+				CLANG_CXX_LANGUAGE_STANDARD = "c++14";
 				PRODUCT_NAME = Horos;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 			};
@@ -13898,7 +13885,6 @@
 				GCC_PREFIX_HEADER = Decompress/prefix.pch;
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
-					Binaries/Ming,
 					$CONFIGURATION_TEMP_DIR/GDCM.build/Install/wlib,
 					$CONFIGURATION_TEMP_DIR/OpenJPEG.build/Install/lib,
 					$CONFIGURATION_TEMP_DIR/CharLS.build/Install/lib,
@@ -13910,6 +13896,7 @@
 					"-lCharLS",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER_PREFIX).decompress";
+				CLANG_CXX_LANGUAGE_STANDARD = "c++14";
 				PRODUCT_NAME = Decompress;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SYSTEM_HEADER_SEARCH_PATHS = (
@@ -13918,7 +13905,6 @@
 					$CONFIGURATION_TEMP_DIR/CharLS.build/Install/include,
 					$CONFIGURATION_TEMP_DIR/GDCM.build/Install/include,
 					$CONFIGURATION_TEMP_DIR/VTK.build/Install/include,
-					Binaries/Ming,
 				);
 				USER_HEADER_SEARCH_PATHS = (
 					"$(inherited)",
