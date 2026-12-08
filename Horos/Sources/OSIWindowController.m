@@ -652,9 +652,15 @@ static const CGFloat kHorosToolbarGlassPadY = 0.0;
 
 API_AVAILABLE(macos(26.0))
 @interface HorosToolbarGlassWrapper : NSGlassEffectContainerView
+@property (nonatomic, retain) NSButton *horosIconButton;
 @end
 
 @implementation HorosToolbarGlassWrapper
+- (void)dealloc
+{
+    [_horosIconButton release];
+    [super dealloc];
+}
 @end
 
 @implementation NSToolbarItem (HorosLiquidGlassRounding)
@@ -666,9 +672,29 @@ API_AVAILABLE(macos(26.0))
         static dispatch_once_t onceToken;
         dispatch_once(&onceToken, ^{
             Class cls = [NSToolbarItem class];
-            SEL orig[] = { @selector(setView:), @selector(setMinSize:), @selector(setMaxSize:) };
-            SEL swiz[] = { @selector(horos_setView:), @selector(horos_setMinSize:), @selector(horos_setMaxSize:) };
-            for (int i = 0; i < 3; i++)
+            SEL orig[] = {
+                @selector(setView:),
+                @selector(setMinSize:),
+                @selector(setMaxSize:),
+                @selector(setImage:),
+                @selector(setTarget:),
+                @selector(setAction:),
+                @selector(setEnabled:),
+                @selector(setTag:),
+                @selector(validate)
+            };
+            SEL swiz[] = {
+                @selector(horos_setView:),
+                @selector(horos_setMinSize:),
+                @selector(horos_setMaxSize:),
+                @selector(horos_setImage:),
+                @selector(horos_setTarget:),
+                @selector(horos_setAction:),
+                @selector(horos_setEnabled:),
+                @selector(horos_setTag:),
+                @selector(horos_validate)
+            };
+            for (int i = 0; i < (int)(sizeof(orig) / sizeof(orig[0])); i++)
             {
                 Method m1 = class_getInstanceMethod(cls, orig[i]);
                 Method m2 = class_getInstanceMethod(cls, swiz[i]);
@@ -677,6 +703,176 @@ API_AVAILABLE(macos(26.0))
             }
         });
     }
+}
+
+- (HorosToolbarGlassWrapper *)horos_wrapInGlassView:(NSView *)view padX:(CGFloat)padX padY:(CGFloat)padY
+{
+    CGFloat innerW = NSWidth(view.frame);
+    CGFloat innerH = NSHeight(view.frame);
+    CGFloat glassW = innerW + padX * 2.0;
+    CGFloat glassH = innerH + padY * 2.0;
+    CGFloat outerW = glassW + kHorosToolbarGlassMarginX * 2.0;
+
+    HorosToolbarGlassWrapper *wrapper = [[[HorosToolbarGlassWrapper alloc] initWithFrame:NSMakeRect(0.0, 0.0, outerW, glassH)] autorelease];
+    wrapper.spacing = 0.0;
+
+    NSView *outerContent = [[[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, outerW, glassH)] autorelease];
+    outerContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+    NSGlassEffectView *glass = [[[NSGlassEffectView alloc] initWithFrame:NSMakeRect(kHorosToolbarGlassMarginX, 0.0, glassW, glassH)] autorelease];
+    glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    glass.style = NSGlassEffectViewStyleRegular;
+    glass.cornerRadius = kHorosToolbarGlassCornerRadius;
+
+    NSView *padContainer = [[[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, glassW, glassH)] autorelease];
+    padContainer.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+    [view removeFromSuperview];
+    [view setFrame:NSMakeRect(padX, padY, innerW, innerH)];
+    [padContainer addSubview:view];
+
+    glass.contentView = padContainer;
+    [outerContent addSubview:glass];
+    wrapper.contentView = outerContent;
+    return wrapper;
+}
+
+- (void)horos_setImage:(NSImage *)image
+{
+    [self horos_setImage:image];
+
+    if (@available(macOS 26.0, *))
+    {
+        if (image == nil)
+            return;
+
+        // Only wrap standard image-based NSToolbarItem (not system items or subclasses like NSToolbarItemGroup)
+        if (![self isMemberOfClass:[NSToolbarItem class]])
+            return;
+        if ([self.itemIdentifier hasPrefix:@"NSToolbar"])
+            return;
+
+        if ([self.view isKindOfClass:[HorosToolbarGlassWrapper class]])
+        {
+            HorosToolbarGlassWrapper *w = (HorosToolbarGlassWrapper *)self.view;
+            if (w.horosIconButton)
+            {
+                w.horosIconButton.image = image;
+            }
+            return;
+        }
+
+        if (self.view != nil)
+            return;
+
+        NSButton *btn = [[[NSButton alloc] initWithFrame:NSMakeRect(0.0, 0.0, 32.0, 32.0)] autorelease];
+        btn.bordered = NO;
+        btn.bezelStyle = NSBezelStyleRegularSquare;
+        [btn setButtonType:NSButtonTypeMomentaryChange];
+        btn.imagePosition = NSImageOnly;
+        btn.imageScaling = NSImageScaleProportionallyDown;
+        btn.image = image;
+        btn.target = self.target;
+        btn.action = self.action;
+        btn.tag = self.tag;
+        btn.enabled = self.enabled;
+
+        HorosToolbarGlassWrapper *wrapper = [self horos_wrapInGlassView:btn padX:4.0 padY:4.0];
+        wrapper.horosIconButton = btn;
+
+        [self horos_setView:wrapper];
+        [self horos_setMinSize:wrapper.frame.size];
+        [self horos_setMaxSize:wrapper.frame.size];
+        self.bordered = NO;
+    }
+}
+
+- (void)horos_setTarget:(id)target
+{
+    [self horos_setTarget:target];
+    if (@available(macOS 26.0, *))
+    {
+        if ([self.view isKindOfClass:[HorosToolbarGlassWrapper class]])
+        {
+            HorosToolbarGlassWrapper *w = (HorosToolbarGlassWrapper *)self.view;
+            if (w.horosIconButton)
+                w.horosIconButton.target = target;
+        }
+    }
+}
+
+- (void)horos_setAction:(SEL)action
+{
+    [self horos_setAction:action];
+    if (@available(macOS 26.0, *))
+    {
+        if ([self.view isKindOfClass:[HorosToolbarGlassWrapper class]])
+        {
+            HorosToolbarGlassWrapper *w = (HorosToolbarGlassWrapper *)self.view;
+            if (w.horosIconButton)
+                w.horosIconButton.action = action;
+        }
+    }
+}
+
+- (void)horos_setEnabled:(BOOL)enabled
+{
+    [self horos_setEnabled:enabled];
+    if (@available(macOS 26.0, *))
+    {
+        if ([self.view isKindOfClass:[HorosToolbarGlassWrapper class]])
+        {
+            HorosToolbarGlassWrapper *w = (HorosToolbarGlassWrapper *)self.view;
+            if (w.horosIconButton)
+                w.horosIconButton.enabled = enabled;
+        }
+    }
+}
+
+- (void)horos_setTag:(NSInteger)tag
+{
+    [self horos_setTag:tag];
+    if (@available(macOS 26.0, *))
+    {
+        if ([self.view isKindOfClass:[HorosToolbarGlassWrapper class]])
+        {
+            HorosToolbarGlassWrapper *w = (HorosToolbarGlassWrapper *)self.view;
+            if (w.horosIconButton)
+                w.horosIconButton.tag = tag;
+        }
+    }
+}
+
+- (void)horos_validate
+{
+    if (@available(macOS 26.0, *))
+    {
+        if ([self.view isKindOfClass:[HorosToolbarGlassWrapper class]])
+        {
+            HorosToolbarGlassWrapper *w = (HorosToolbarGlassWrapper *)self.view;
+            if (w.horosIconButton)
+            {
+                id tgt = self.target;
+                SEL act = self.action;
+                if (tgt == nil && act != NULL)
+                    tgt = [NSApp targetForAction:act to:nil from:self];
+                if (tgt != nil && [tgt respondsToSelector:@selector(validateToolbarItem:)])
+                {
+                    BOOL ok = [tgt validateToolbarItem:self];
+                    self.enabled = ok;
+                    w.horosIconButton.enabled = ok;
+                }
+                else if (act != NULL)
+                {
+                    BOOL ok = (tgt != nil && [tgt respondsToSelector:act]);
+                    self.enabled = ok;
+                    w.horosIconButton.enabled = ok;
+                }
+                return;
+            }
+        }
+    }
+    [self horos_validate];
 }
 
 - (void)horos_setView:(NSView *)view
@@ -707,34 +903,7 @@ API_AVAILABLE(macos(26.0))
 
             if (isCustomContainer && NSWidth(view.frame) > 0 && NSHeight(view.frame) > 0)
             {
-                CGFloat innerW = NSWidth(view.frame);
-                CGFloat innerH = NSHeight(view.frame);
-                CGFloat glassW = innerW + kHorosToolbarGlassPadX * 2.0;
-                CGFloat glassH = innerH + kHorosToolbarGlassPadY * 2.0;
-                CGFloat outerW = glassW + kHorosToolbarGlassMarginX * 2.0;
-
-                HorosToolbarGlassWrapper *wrapper = [[[HorosToolbarGlassWrapper alloc] initWithFrame:NSMakeRect(0.0, 0.0, outerW, glassH)] autorelease];
-                wrapper.spacing = 0.0;
-
-                NSView *outerContent = [[[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, outerW, glassH)] autorelease];
-                outerContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-
-                NSGlassEffectView *glass = [[[NSGlassEffectView alloc] initWithFrame:NSMakeRect(kHorosToolbarGlassMarginX, 0.0, glassW, glassH)] autorelease];
-                glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-                glass.style = NSGlassEffectViewStyleRegular;
-                glass.cornerRadius = kHorosToolbarGlassCornerRadius;
-
-                NSView *padContainer = [[[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, glassW, glassH)] autorelease];
-                padContainer.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-
-                [view removeFromSuperview];
-                [view setFrame:NSMakeRect(kHorosToolbarGlassPadX, kHorosToolbarGlassPadY, innerW, innerH)];
-                [padContainer addSubview:view];
-
-                glass.contentView = padContainer;
-                [outerContent addSubview:glass];
-                wrapper.contentView = outerContent;
-
+                HorosToolbarGlassWrapper *wrapper = [self horos_wrapInGlassView:view padX:kHorosToolbarGlassPadX padY:kHorosToolbarGlassPadY];
                 [self horos_setView:wrapper];
                 self.bordered = NO;
                 return;
@@ -751,10 +920,14 @@ API_AVAILABLE(macos(26.0))
     {
         if ([self.view isKindOfClass:[HorosToolbarGlassWrapper class]])
         {
-            if (size.width > 0 && size.width < 10000)
-                size.width += (kHorosToolbarGlassPadX + kHorosToolbarGlassMarginX) * 2.0;
-            if (size.height > 0 && size.height < 10000)
-                size.height += kHorosToolbarGlassPadY * 2.0;
+            HorosToolbarGlassWrapper *w = (HorosToolbarGlassWrapper *)self.view;
+            if (w.horosIconButton == nil)
+            {
+                if (size.width > 0 && size.width < 10000)
+                    size.width += (kHorosToolbarGlassPadX + kHorosToolbarGlassMarginX) * 2.0;
+                if (size.height > 0 && size.height < 10000)
+                    size.height += kHorosToolbarGlassPadY * 2.0;
+            }
         }
     }
     [self horos_setMinSize:size];
@@ -766,10 +939,14 @@ API_AVAILABLE(macos(26.0))
     {
         if ([self.view isKindOfClass:[HorosToolbarGlassWrapper class]])
         {
-            if (size.width > 0 && size.width < 10000)
-                size.width += (kHorosToolbarGlassPadX + kHorosToolbarGlassMarginX) * 2.0;
-            if (size.height > 0 && size.height < 10000)
-                size.height += kHorosToolbarGlassPadY * 2.0;
+            HorosToolbarGlassWrapper *w = (HorosToolbarGlassWrapper *)self.view;
+            if (w.horosIconButton == nil)
+            {
+                if (size.width > 0 && size.width < 10000)
+                    size.width += (kHorosToolbarGlassPadX + kHorosToolbarGlassMarginX) * 2.0;
+                if (size.height > 0 && size.height < 10000)
+                    size.height += kHorosToolbarGlassPadY * 2.0;
+            }
         }
     }
     [self horos_setMaxSize:size];
