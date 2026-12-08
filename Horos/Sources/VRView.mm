@@ -2812,6 +2812,18 @@ public:
 {
     if ([self isMetal3DActive] && volume != NULL && aCamera != NULL)
     {
+        [self initializeVTKRenderWindowIfNeeded];
+        if (aRenderer != NULL && aRenderer->GetRenderWindow() != NULL)
+        {
+            NSRect b = [self bounds];
+            int rw = (int)fmax(0.0, floor(b.size.width + 0.5));
+            int rh = (int)fmax(0.0, floor(b.size.height + 0.5));
+            int *curSize = aRenderer->GetRenderWindow()->GetSize();
+            if (rw > 0 && rh > 0 && (curSize == NULL || curSize[0] != rw || curSize[1] != rh))
+            {
+                aRenderer->GetRenderWindow()->SetSize(rw, rh);
+            }
+        }
         [self _syncMetalVolumeAndTFIfNeeded];
         return;
     }
@@ -2840,6 +2852,18 @@ public:
 {
     if ([self isMetal3DActive] && blendingVolume != NULL && aCamera != NULL)
     {
+        [self initializeVTKRenderWindowIfNeeded];
+        if (aRenderer != NULL && aRenderer->GetRenderWindow() != NULL)
+        {
+            NSRect b = [self bounds];
+            int rw = (int)fmax(0.0, floor(b.size.width + 0.5));
+            int rh = (int)fmax(0.0, floor(b.size.height + 0.5));
+            int *curSize = aRenderer->GetRenderWindow()->GetSize();
+            if (rw > 0 && rh > 0 && (curSize == NULL || curSize[0] != rw || curSize[1] != rh))
+            {
+                aRenderer->GetRenderWindow()->SetSize(rw, rh);
+            }
+        }
         [self _syncMetalVolumeAndTFIfNeeded];
         if (_metal3DBlendingRenderer != nil && _metal3DBlendingRenderer.hasPrimaryVolume)
             return;
@@ -3341,11 +3365,20 @@ public:
         
         if( isnan( length) || length < 0.00001 || length > 1000)
         {
-            NSLog( @"****** vrView getResolution: isnan(%f) == %d",length, isnan(length));
-        }
-        else
-        {
-            //NSLog( @"****** vrView getResolution: isnan(%f) == %d",length, isnan(length));
+            double viewH = (double)[self bounds].size.height;
+            if (viewH <= 0.0 && aRenderer != NULL)
+            {
+                int *sz = aRenderer->GetSize();
+                if (sz != NULL && sz[1] > 0) viewH = (double)sz[1];
+            }
+            if (viewH > 0.0)
+            {
+                double parallelScale = aCamera->GetParallelScale();
+                if (parallelScale > 0.0)
+                {
+                    length = (2.0 * parallelScale) / viewH;
+                }
+            }
         }
         
         return (length/factor);

@@ -295,7 +295,7 @@ kernel void vr_raycast_kernel(
 
     float3 accumRGB = float3(0.0f);
     float accumA = 0.0f;
-    float fullDepthVal = 0.0f;
+    float fullDepthVal = -u.scalarOffset;
 
     float stepSize = max(u.stepSize, 1e-4f);
     float opacityDist = max(u.opacityUnitDistance, 1e-4f);
