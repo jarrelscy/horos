@@ -641,3 +641,129 @@ static BOOL protectedReentryWindowDidResize = NO;
 	
 
 @end
+
+#if defined(__MAC_26_0)
+#import <objc/runtime.h>
+
+static const CGFloat kHorosToolbarGlassCornerRadius = 8.0;
+static const CGFloat kHorosToolbarGlassPadX = 6.0;
+static const CGFloat kHorosToolbarGlassPadY = 0.0;
+
+API_AVAILABLE(macos(26.0))
+@interface HorosToolbarGlassWrapper : NSGlassEffectView
+@end
+
+@implementation HorosToolbarGlassWrapper
+@end
+
+@implementation NSToolbarItem (HorosLiquidGlassRounding)
+
++ (void)load
+{
+    if (@available(macOS 26.0, *))
+    {
+        static dispatch_once_t onceToken;
+        dispatch_once(&onceToken, ^{
+            Class cls = [NSToolbarItem class];
+            SEL orig[] = { @selector(setView:), @selector(setMinSize:), @selector(setMaxSize:) };
+            SEL swiz[] = { @selector(horos_setView:), @selector(horos_setMinSize:), @selector(horos_setMaxSize:) };
+            for (int i = 0; i < 3; i++)
+            {
+                Method m1 = class_getInstanceMethod(cls, orig[i]);
+                Method m2 = class_getInstanceMethod(cls, swiz[i]);
+                if (m1 && m2)
+                    method_exchangeImplementations(m1, m2);
+            }
+        });
+    }
+}
+
+- (void)horos_setView:(NSView *)view
+{
+    if (@available(macOS 26.0, *))
+    {
+        if (view != nil &&
+            ![view isKindOfClass:[HorosToolbarGlassWrapper class]] &&
+            ![view isKindOfClass:[NSGlassEffectView class]])
+        {
+            NSString *ident = self.itemIdentifier;
+            BOOL isExcludedBrowserItem =
+                [ident isEqualToString:@"Search"] ||
+                [ident isEqualToString:@"TimeInterval"] ||
+                [ident isEqualToString:@"ModalityFilter"];
+
+            NSString *clsName = NSStringFromClass([view class]);
+            BOOL isSingleNativeControl =
+                [view isKindOfClass:[NSButton class]] ||
+                [view isKindOfClass:[NSTextField class]];
+            BOOL isCustomContainer =
+                !isExcludedBrowserItem &&
+                !isSingleNativeControl &&
+                ![clsName hasPrefix:@"_"] &&
+                (([view.subviews count] > 0) ||
+                 [view isKindOfClass:[NSMatrix class]] ||
+                 [view isKindOfClass:[NSSegmentedControl class]]);
+
+            if (isCustomContainer && NSWidth(view.frame) > 0 && NSHeight(view.frame) > 0)
+            {
+                CGFloat innerW = NSWidth(view.frame);
+                CGFloat innerH = NSHeight(view.frame);
+                NSRect outerFrame = NSMakeRect(0.0, 0.0,
+                                               innerW + kHorosToolbarGlassPadX * 2.0,
+                                               innerH + kHorosToolbarGlassPadY * 2.0);
+
+                HorosToolbarGlassWrapper *glass = [[[HorosToolbarGlassWrapper alloc] initWithFrame:outerFrame] autorelease];
+                glass.style = NSGlassEffectViewStyleRegular;
+                glass.cornerRadius = kHorosToolbarGlassCornerRadius;
+
+                NSView *padContainer = [[[NSView alloc] initWithFrame:outerFrame] autorelease];
+                padContainer.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+                [view removeFromSuperview];
+                [view setFrame:NSMakeRect(kHorosToolbarGlassPadX, kHorosToolbarGlassPadY, innerW, innerH)];
+                [padContainer addSubview:view];
+
+                glass.contentView = padContainer;
+
+                [self horos_setView:glass];
+                self.bordered = NO;
+                return;
+            }
+        }
+    }
+
+    [self horos_setView:view];
+}
+
+- (void)horos_setMinSize:(NSSize)size
+{
+    if (@available(macOS 26.0, *))
+    {
+        if ([self.view isKindOfClass:[HorosToolbarGlassWrapper class]])
+        {
+            if (size.width > 0 && size.width < 10000)
+                size.width += kHorosToolbarGlassPadX * 2.0;
+            if (size.height > 0 && size.height < 10000)
+                size.height += kHorosToolbarGlassPadY * 2.0;
+        }
+    }
+    [self horos_setMinSize:size];
+}
+
+- (void)horos_setMaxSize:(NSSize)size
+{
+    if (@available(macOS 26.0, *))
+    {
+        if ([self.view isKindOfClass:[HorosToolbarGlassWrapper class]])
+        {
+            if (size.width > 0 && size.width < 10000)
+                size.width += kHorosToolbarGlassPadX * 2.0;
+            if (size.height > 0 && size.height < 10000)
+                size.height += kHorosToolbarGlassPadY * 2.0;
+        }
+    }
+    [self horos_setMaxSize:size];
+}
+
+@end
+#endif
