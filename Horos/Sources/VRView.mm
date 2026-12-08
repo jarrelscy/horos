@@ -2978,6 +2978,24 @@ public:
                 [_metal3DRenderer updateDrawableSize:backingSize contentsScale:scale];
                 [_metal3DRenderer setMetalVisible:YES];
 
+                {
+                    double cPos[3] = {0, 0, 0}, cFoc[3] = {0, 0, 0}, cClip[2] = {0, 0};
+                    aCamera->GetPosition(cPos);
+                    aCamera->GetFocalPoint(cFoc);
+                    aCamera->GetClippingRange(cClip);
+                    BOOL badCam = (!isfinite(cPos[0]) || !isfinite(cPos[1]) || !isfinite(cPos[2]) ||
+                                   !isfinite(cFoc[0]) || !isfinite(cFoc[1]) || !isfinite(cFoc[2]) ||
+                                   !isfinite(cClip[0]) || !isfinite(cClip[1]) || cClip[1] <= cClip[0]);
+                    if (badCam && aRenderer != NULL)
+                    {
+                        aCamera->SetViewUp(0, 1, 0);
+                        aCamera->SetFocalPoint(0, 0, 0);
+                        aCamera->SetPosition(0, 0, 1);
+                        aCamera->SetRoll(180);
+                        aRenderer->ResetCamera();
+                        aRenderer->ResetCameraClippingRange();
+                    }
+                }
                 Horos3DRaycastUniforms u = [self _buildMetalUniformsForWidth:(uint32_t)backingSize.width
                                                                       height:(uint32_t)backingSize.height
                                                                  bestQuality:NO
@@ -7610,7 +7628,19 @@ public:
         aRenderer->AddVolume( volume);
         
         aRenderer->SetActiveCamera(aCamera);
+        if (aRenderer->GetRenderWindow() != NULL)
+        {
+            int *rsz = aRenderer->GetRenderWindow()->GetSize();
+            if (rsz == NULL || rsz[0] <= 0 || rsz[1] <= 0)
+            {
+                NSRect b = [self bounds];
+                int rw = (int)fmax(512.0, floor(b.size.width + 0.5));
+                int rh = (int)fmax(512.0, floor(b.size.height + 0.5));
+                aRenderer->GetRenderWindow()->SetSize(rw, rh);
+            }
+        }
         aRenderer->ResetCamera();
+        aRenderer->ResetCameraClippingRange();
         
         // 3D Cut ROI
         vtkPoints *pts = vtkPoints::New();
