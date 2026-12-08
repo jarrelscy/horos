@@ -2779,6 +2779,35 @@ public:
     return u;
 }
 
+- (void) _ensureCPUData8Ready
+{
+    if (isRGB || data == NULL || data8 != NULL || firstObject == nil || [pixList count] == 0)
+        return;
+
+    srcf.height = [firstObject pheight] * [pixList count];
+    srcf.width = [firstObject pwidth];
+    srcf.rowBytes = [firstObject pwidth] * sizeof(float);
+    srcf.data = data;
+
+    dst8.height = [firstObject pheight] * [pixList count];
+    dst8.width = [firstObject pwidth];
+    dst8.rowBytes = [firstObject pwidth] * sizeof(short);
+
+    data8 = (char *)malloc(dst8.height * dst8.width * sizeof(short));
+    if (data8 == NULL)
+        return;
+
+    dst8.data = data8;
+    [BrowserController multiThreadedImageConvert:@"FTo16U" :&srcf :&dst8 :-OFFSET16 :1./valueFactor];
+
+    if (reader != NULL)
+    {
+        reader->SetImportVoidPointer(data8);
+        reader->GetOutput()->Modified();
+        reader->Update();
+    }
+}
+
 - (void) render
 {
     if ([self isMetal3DActive] && volume != NULL && aCamera != NULL)
@@ -2789,6 +2818,8 @@ public:
 
     if( volumeMapper)
     {
+        [self _ensureCPUData8Ready];
+
         // Direct mapper renders can precede drawRect: (MPR, CPR and exports).
         [self initializeVTKRenderWindowIfNeeded];
 
@@ -2891,12 +2922,14 @@ public:
                 if (![_metal3DRenderer renderToDrawableWithUniforms:u renderScale:(_metalIsLowRes ? 0.65f : 1.0f)])
                 {
                     [_metal3DRenderer setMetalVisible:NO];
+                    [self _ensureCPUData8Ready];
                     [super drawRect:aRect];
                 }
             }
             else
             {
                 [_metal3DRenderer setMetalVisible:NO];
+                [self _ensureCPUData8Ready];
                 [super drawRect:aRect];
             }
         }
@@ -2921,7 +2954,10 @@ public:
                     *(data+1+[firstObject pwidth]) = secondPixel;
                     
                     //					vImageConvert_FTo16U( &srcf, &dst8, -OFFSET16, 1./valueFactor, 0);
-                    [BrowserController multiThreadedImageConvert: @"FTo16U" :&srcf :&dst8 :-OFFSET16 :1./valueFactor];
+                    if (data8 != NULL)
+                        [BrowserController multiThreadedImageConvert: @"FTo16U" :&srcf :&dst8 :-OFFSET16 :1./valueFactor];
+                    else
+                        _metalVolumeDirty = YES;
                 }
                 
                 //				if( [[NSUserDefaults standardUserDefaults] boolForKey: @"dontAutoCropScissors"] == NO)
@@ -4945,8 +4981,12 @@ public:
                     else
                     {
                         if( isRGB == NO)
+                        {
+                            _metalVolumeDirty = YES;
                             //							vImageConvert_FTo16U( &srcf, &dst8, -OFFSET16, 1./valueFactor, 0);
-                            [BrowserController multiThreadedImageConvert: @"FTo16U" :&srcf :&dst8 :-OFFSET16 :1./valueFactor];
+                            if (data8 != NULL)
+                                [BrowserController multiThreadedImageConvert: @"FTo16U" :&srcf :&dst8 :-OFFSET16 :1./valueFactor];
+                        }
                     }
                 }
                 
@@ -5596,7 +5636,11 @@ public:
     else
     {
         if( isRGB == NO)
-            [BrowserController multiThreadedImageConvert: @"FTo16U" :&srcf :&dst8 :-OFFSET16 :1./valueFactor];
+        {
+            _metalVolumeDirty = YES;
+            if (data8 != NULL)
+                [BrowserController multiThreadedImageConvert: @"FTo16U" :&srcf :&dst8 :-OFFSET16 :1./valueFactor];
+        }
     }
     
     if( clutOpacityView)
@@ -6969,11 +7013,21 @@ public:
         else
         {
             srcf.data = data;
-            //			vImageConvert_FTo16U( &srcf, &dst8, -OFFSET16, 1./valueFactor, 0);
-            [BrowserController multiThreadedImageConvert: @"FTo16U" :&srcf :&dst8 :-OFFSET16 :1./valueFactor];
-            
-            reader->SetImportVoidPointer( data8);
-            reader->GetOutput()->Modified();
+            if (data8 == NULL && [self isMetal3DActive] && data != NULL)
+            {
+                reader->SetImportVoidPointer( data);
+                reader->GetOutput()->Modified();
+            }
+            else
+            {
+                if (data8 == NULL)
+                    [self _ensureCPUData8Ready];
+                else
+                    [BrowserController multiThreadedImageConvert: @"FTo16U" :&srcf :&dst8 :-OFFSET16 :1./valueFactor];
+
+                reader->SetImportVoidPointer( data8 ? data8 : (char*) data);
+                reader->GetOutput()->Modified();
+            }
         }
         reader->Update();
         if( volumeMapper)
@@ -7177,10 +7231,6 @@ public:
         dst8.width = [firstObject pwidth];
         dst8.rowBytes = [firstObject pwidth] * sizeof(short);
         
-        data8 = (char*) malloc( dst8.height * dst8.width * sizeof(short));
-        if( data8 == nil) return -1;
-        
-        dst8.data = data8;
         srcf.data = data;
         
         NSLog( @"maxValueOfSeries = %f", [controller maximumValue]);
@@ -7196,8 +7246,22 @@ public:
         }
         
         [self computeValueFactor];
-        //		vImageConvert_FTo16U( &srcf, &dst8, -OFFSET16, 1./valueFactor, 0);
-        [BrowserController multiThreadedImageConvert: @"FTo16U" :&srcf :&dst8 :-OFFSET16 :1./valueFactor];
+
+        if ([self isMetal3DActive] && data != NULL)
+        {
+            // Metal 3D uploads float* data directly; defer uint16_t data8 allocation until CPU fallback.
+            data8 = NULL;
+            dst8.data = NULL;
+        }
+        else
+        {
+            data8 = (char*) malloc( dst8.height * dst8.width * sizeof(short));
+            if( data8 == nil) return -1;
+
+            dst8.data = data8;
+            //		vImageConvert_FTo16U( &srcf, &dst8, -OFFSET16, 1./valueFactor, 0);
+            [BrowserController multiThreadedImageConvert: @"FTo16U" :&srcf :&dst8 :-OFFSET16 :1./valueFactor];
+        }
     }
     
     try
@@ -7216,7 +7280,9 @@ public:
         }
         else
         {
-            reader->SetImportVoidPointer(data8);
+            // When data8 is deferred for Metal 3D, bind non-owning float* data (2x larger than short)
+            // so VTK metadata/bounds/outlineFilter/croppingBox initialize without allocating 500 MiB.
+            reader->SetImportVoidPointer(data8 ? data8 : (char*)data);
             reader->SetWholeExtent( 0, [firstObject pwidth]-1, 0, [firstObject pheight]-1, 1, [pixList count]-2);	//AVOID VTK BUG
             reader->SetDataExtentToWholeExtent();
             //	reader->SetDataScalarTypeToFloat();
@@ -9857,6 +9923,8 @@ static NSString * const O2PasteboardTypeEventModifierFlags = @"com.opensource.os
 
 - (char*)data8;
 {
+    if (data8 == NULL && !isRGB && data != NULL)
+        [self _ensureCPUData8Ready];
     return data8;
 }
 

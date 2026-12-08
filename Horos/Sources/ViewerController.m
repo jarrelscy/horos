@@ -9119,6 +9119,8 @@ static int avoidReentryRefreshDatabase = 0;
     {
 //        int i, x;
         BOOL compressed = NO;
+        BOOL isCD = NO;
+        BOOL isSingleFileMultiFrame = NO;
         
         NSArray *pixListArray = [dict objectForKey: @"pixListArray"];
 //        NSArray *fileListArray = [dict objectForKey: @"fileListArray"];
@@ -9128,13 +9130,21 @@ static int avoidReentryRefreshDatabase = 0;
         [NSThread currentThread].name = @"Load Image Data";
         
         @try {
-            DCMPix *firstPix = [[pixListArray objectAtIndex: 0] objectAtIndex: 0];
+            NSArray *firstList = [pixListArray objectAtIndex: 0];
+            DCMPix *firstPix = [firstList objectAtIndex: 0];
             
             [DicomFile isDICOMFile: [firstPix srcFile] compressed: &compressed];
             
-            if( compressed)
-                if( [BrowserController isItCD: [firstPix srcFile]]) //Always Single thread for CD/DVD
-                    compressed = NO;
+            isCD = [BrowserController isItCD: [firstPix srcFile]]; //Always Single thread for CD/DVD
+            if( isCD)
+                compressed = NO;
+
+            if( firstList.count >= 2)
+            {
+                DCMPix *secondPix = [firstList objectAtIndex: 1];
+                if( [firstPix srcFile] != nil && [secondPix srcFile] != nil && [[firstPix srcFile] isEqualToString: [secondPix srcFile]])
+                    isSingleFileMultiFrame = YES;
+            }
         }
         @catch (NSException *exception) {
             N2LogException( exception);
@@ -9146,7 +9156,9 @@ static int avoidReentryRefreshDatabase = 0;
         for( NSArray *a in pixListArray)
             maxPix += a.count;
         
-        if( compressed == NO)
+        BOOL useParallelLoading = (compressed || (!isCD && !isSingleFileMultiFrame && maxPix >= 8));
+
+        if( useParallelLoading == NO)
         {
             NSTimeInterval lastSet = 0;
             

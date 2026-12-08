@@ -151,7 +151,9 @@ void signal_EXC(int sig_num)
 }
 
 - (id)initWithContentsOfFile:(NSString *)path{
-	NSData *aData = [[[NSData alloc] initWithContentsOfFile:path] autorelease];
+	NSData *aData = [[[NSData alloc] initWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil] autorelease];
+	if (aData == nil)
+		aData = [[[NSData alloc] initWithContentsOfFile:path] autorelease];
 	return [self initWithData:aData];
 }
 
