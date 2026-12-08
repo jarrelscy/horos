@@ -3047,13 +3047,52 @@ static NSConditionLock *threadLock = nil;
                     // Entire DB Result
                     
                     distantEntireDBResultCount = 0;
-                    localEntireDBResultCount = [[[_database objectsForEntity:_database.studyEntity predicate:nil error:&error] filteredArrayUsingPredicate: self.filterPredicate] count];
+                    NSArray *entireDBMatches = nil;
+                    @try
+                    {
+                        error = nil;
+                        entireDBMatches = [_database objectsForEntity:_database.studyEntity predicate:self.filterPredicate error:&error];
+                    }
+                    @catch (NSException *sqliteException)
+                    {
+                        entireDBMatches = nil;
+                    }
+                    if (entireDBMatches && !error)
+                        localEntireDBResultCount = [entireDBMatches count];
+                    else
+                    {
+                        error = nil;
+                        localEntireDBResultCount = [[[_database objectsForEntity:_database.studyEntity predicate:nil error:&error] filteredArrayUsingPredicate: self.filterPredicate] count];
+                    }
                     
                     [self refreshEntireDBResult];
                 }
             }
             else
-                outlineViewArray = [[_database objectsForEntity:_database.studyEntity predicate:nil error:&error] filteredArrayUsingPredicate:predicate];
+            {
+                if (predicate)
+                {
+                    NSArray *fetchedStudies = nil;
+                    @try
+                    {
+                        error = nil;
+                        fetchedStudies = [_database objectsForEntity:_database.studyEntity predicate:predicate error:&error];
+                    }
+                    @catch (NSException *sqliteException)
+                    {
+                        fetchedStudies = nil;
+                    }
+                    if (fetchedStudies && !error)
+                        outlineViewArray = fetchedStudies;
+                    else
+                    {
+                        error = nil;
+                        outlineViewArray = [[_database objectsForEntity:_database.studyEntity predicate:nil error:&error] filteredArrayUsingPredicate:predicate];
+                    }
+                }
+                else
+                    outlineViewArray = [_database objectsForEntity:_database.studyEntity predicate:nil error:&error];
+            }
         }
         @catch( NSException *ne)
         {
@@ -5088,16 +5127,19 @@ static NSConditionLock *threadLock = nil;
                 }
                 
                 BOOL separateThread = YES;
-                if( imageLevel == NO) // If series level, and less than 5 thumbnails to compute: do it on main thread: faster, and no-blinking icons...
+                if( imageLevel == NO) // If series level, and all thumbnails are already cached: do it on main thread: faster, and no-blinking icons...
                 {
                     int thumbnailsToGenerate = 0;
                     for( DicomImage* im in files)
                     {
                         if( [im.series primitiveValueForKey:@"thumbnail"] == nil)
+                        {
                             thumbnailsToGenerate++;
+                            break;
+                        }
                     }
                     
-                    if( thumbnailsToGenerate < 5)
+                    if( thumbnailsToGenerate == 0)
                         separateThread = NO;
                 }
                 

@@ -307,10 +307,14 @@ extern NSRecursiveLock *PapyrusLock;
     const char *string = NULL;
     NSMutableArray *imageTypeArray = nil;
     
+    // Defer loading large binary elements (e.g., 512 KiB PixelData) during metadata indexing;
+    // DCMTK loads elements > 4096 bytes lazily only if explicitly requested via getXXX().
+    const Uint32 metadataMaxReadLength = 4096;
+
     DcmFileFormat fileformat;
     [PapyrusLock lock];
     
-    OFCondition status = fileformat.loadFile([filePath UTF8String],  EXS_Unknown, EGL_noChange, DCM_MaxReadLength, ERM_autoDetect);
+    OFCondition status = fileformat.loadFile([filePath UTF8String], EXS_Unknown, EGL_noChange, metadataMaxReadLength, ERM_autoDetect);
     
     [PapyrusLock unlock];
     

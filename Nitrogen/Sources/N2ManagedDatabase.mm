@@ -353,7 +353,8 @@ static int gTotalN2ManagedObjectContext = 0;
                         NSError* err = nil;
                         NSDictionary* options = @{ NSInferMappingModelAutomaticallyOption: @YES,
                                                    NSMigratePersistentStoresAutomaticallyOption: @([self migratePersistentStoresAutomatically]),
-                                                   NSSQLitePragmasOption: @{ @"journal_mode": @"delete" } };
+                                                   NSSQLitePragmasOption: @{ @"journal_mode": @"WAL",
+                                                                             @"synchronous": @"NORMAL" } };
                         NSURL* url = [NSURL fileURLWithPath:sqlFilePath];
                         @try {
                             pStore = [persistentStoreCoordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:url options:options error:&err];
@@ -372,6 +373,8 @@ static int gTotalN2ManagedObjectContext = 0;
                                     
                                     if( result == NSAlertAlternateReturn) {
                                         [NSFileManager.defaultManager removeItemAtPath:sqlFilePath error: nil];
+                                        [NSFileManager.defaultManager removeItemAtPath:[sqlFilePath stringByAppendingString:@"-wal"] error: nil];
+                                        [NSFileManager.defaultManager removeItemAtPath:[sqlFilePath stringByAppendingString:@"-shm"] error: nil];
                                         i = 0;
                                     }
                                 }
@@ -380,8 +383,11 @@ static int gTotalN2ManagedObjectContext = 0;
                             // error = [NSError osirixErrorWithCode:0 underlyingError:error localizedDescriptionFormat:NSLocalizedString(@"Store Configuration Failure: %@", nil), error.localizedDescription? error.localizedDescription : NSLocalizedString(@"Unknown Error", nil)];
                             
                             // delete the old file... for the Database.sql model ONLY (Dont do this for the WebUser db)
-                            if (self.deleteSQLFileIfOpeningFailed)
+                            if (self.deleteSQLFileIfOpeningFailed) {
                                 [NSFileManager.defaultManager removeItemAtPath:sqlFilePath error:nil];
+                                [NSFileManager.defaultManager removeItemAtPath:[sqlFilePath stringByAppendingString:@"-wal"] error:nil];
+                                [NSFileManager.defaultManager removeItemAtPath:[sqlFilePath stringByAppendingString:@"-shm"] error:nil];
+                            }
                         }
                     } while (!pStore && i < 2);
                     

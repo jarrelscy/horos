@@ -1810,6 +1810,7 @@ static BOOL protectionAgainstReentry = NO;
         BOOL COMMENTSAUTOFILLStudyLevel = [[NSUserDefaults standardUserDefaults] boolForKey: @"COMMENTSAUTOFILLStudyLevel"];
         
         NSString* newFile = nil;
+        NSMapTable *seriesImageIndexMap = [NSMapTable mapTableWithKeyOptions:NSMapTableObjectPointerPersonality | NSMapTableStrongMemory valueOptions:NSMapTableStrongMemory];
         NSTimeInterval start = [NSDate timeIntervalSinceReferenceDate];
         // Add the new files
         for (NSInteger i = 0; i < dicomFilesArray.count; ++i)
@@ -2116,7 +2117,25 @@ static BOOL protectionAgainstReentry = NO;
                             if (dataDirPath && [newFile hasPrefix:dataDirPath])
                                 local = YES;
                             
-                            NSArray	*imagesArray = [[seriesTable valueForKey:@"images"] allObjects];
+                            NSMutableDictionary *seriesImagesByKey = [seriesImageIndexMap objectForKey:seriesTable];
+                            if (!seriesImagesByKey)
+                            {
+                                NSSet *existingImages = [seriesTable valueForKey:@"images"];
+                                seriesImagesByKey = [NSMutableDictionary dictionaryWithCapacity:existingImages.count + 16];
+                                for (DicomImage *ii in existingImages)
+                                {
+                                    NSString *iiSOP = ii.sopInstanceUID;
+                                    if (iiSOP)
+                                    {
+                                        int iiFrame = [ii.frameID intValue];
+                                        NSString *key = (iiFrame == 0) ? iiSOP : [iiSOP stringByAppendingFormat:@"\x1F%d", iiFrame];
+                                        if (![seriesImagesByKey objectForKey:key])
+                                            [seriesImagesByKey setObject:ii forKey:key];
+                                    }
+                                }
+                                [seriesImageIndexMap setObject:seriesImagesByKey forKey:seriesTable];
+                            }
+
                             int numberOfFrames = [[curDict objectForKey: @"numberOfFrames"] intValue];
                             if (numberOfFrames == 0)
                                 numberOfFrames = 1;
@@ -2126,17 +2145,11 @@ static BOOL protectionAgainstReentry = NO;
                                 image = nil;
                                 
                                 NSString *SOPUID = [curDict objectForKey: [@"SOPUID" stringByAppendingString: SeriesNum]];
-                                
-                                @autoreleasepool
+                                NSString *imageLookupKey = nil;
+                                if (SOPUID)
                                 {
-                                    for( DicomImage *ii in imagesArray)
-                                    {
-                                        if( [ii.sopInstanceUID isEqualToString: SOPUID] && [ii.frameID intValue] == f)
-                                        {
-                                            image = ii;
-                                            break;
-                                        }
-                                    }
+                                    imageLookupKey = (f == 0) ? SOPUID : [SOPUID stringByAppendingFormat:@"\x1F%d", f];
+                                    image = [seriesImagesByKey objectForKey:imageLookupKey];
                                 }
                                 
                                 if( image)
@@ -2171,6 +2184,8 @@ static BOOL protectionAgainstReentry = NO;
                                 {
                                     image = [self newObjectForEntity:self.imageEntity];
                                     newObject = YES;
+                                    if (imageLookupKey)
+                                        [seriesImagesByKey setObject:image forKey:imageLookupKey];
                                 }
                                 
                                 [completeAddedImageObjects addObject:image];
