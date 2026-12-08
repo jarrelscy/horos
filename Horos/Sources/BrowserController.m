@@ -19421,6 +19421,22 @@ restart:
         [toolbarItem setMaxSize:NSMakeSize(NSWidth([searchView frame])+100, NSHeight([searchView frame]))];
         if (@available(macOS 26.0, *)) {
             toolbarItem.bordered = NO;
+            for (NSView *sub in searchView.subviews) {
+                if ([sub isKindOfClass:[NSSearchField class]]) {
+                    NSRect sf = sub.frame;
+                    if (sf.origin.y < 22.0) {
+                        sf.origin.y = 22.0;
+                        sub.frame = sf;
+                    }
+                } else if ([sub isKindOfClass:[NSButton class]]) {
+                    NSButton *b = (NSButton *)sub;
+                    if (b.action == @selector(switchSoundex:)) {
+                        b.controlSize = NSControlSizeSmall;
+                        b.font = [NSFont systemFontOfSize:10.0];
+                        b.frame = NSMakeRect(6.0, 1.0, 74.0, 18.0);
+                    }
+                }
+            }
         }
     }
     else if ([itemIdent isEqualToString: TimeIntervalToolbarItemIdentifier])
