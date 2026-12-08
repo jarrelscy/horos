@@ -646,11 +646,12 @@ static BOOL protectedReentryWindowDidResize = NO;
 #import <objc/runtime.h>
 
 static const CGFloat kHorosToolbarGlassCornerRadius = 8.0;
-static const CGFloat kHorosToolbarGlassPadX = 6.0;
+static const CGFloat kHorosToolbarGlassPadX = 5.0;
+static const CGFloat kHorosToolbarGlassMarginX = 4.0;
 static const CGFloat kHorosToolbarGlassPadY = 0.0;
 
 API_AVAILABLE(macos(26.0))
-@interface HorosToolbarGlassWrapper : NSGlassEffectView
+@interface HorosToolbarGlassWrapper : NSView
 @end
 
 @implementation HorosToolbarGlassWrapper
@@ -708,15 +709,18 @@ API_AVAILABLE(macos(26.0))
             {
                 CGFloat innerW = NSWidth(view.frame);
                 CGFloat innerH = NSHeight(view.frame);
-                NSRect outerFrame = NSMakeRect(0.0, 0.0,
-                                               innerW + kHorosToolbarGlassPadX * 2.0,
-                                               innerH + kHorosToolbarGlassPadY * 2.0);
+                CGFloat glassW = innerW + kHorosToolbarGlassPadX * 2.0;
+                CGFloat glassH = innerH + kHorosToolbarGlassPadY * 2.0;
+                CGFloat outerW = glassW + kHorosToolbarGlassMarginX * 2.0;
 
-                HorosToolbarGlassWrapper *glass = [[[HorosToolbarGlassWrapper alloc] initWithFrame:outerFrame] autorelease];
+                HorosToolbarGlassWrapper *wrapper = [[[HorosToolbarGlassWrapper alloc] initWithFrame:NSMakeRect(0.0, 0.0, outerW, glassH)] autorelease];
+
+                NSGlassEffectView *glass = [[[NSGlassEffectView alloc] initWithFrame:NSMakeRect(kHorosToolbarGlassMarginX, 0.0, glassW, glassH)] autorelease];
+                glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
                 glass.style = NSGlassEffectViewStyleRegular;
                 glass.cornerRadius = kHorosToolbarGlassCornerRadius;
 
-                NSView *padContainer = [[[NSView alloc] initWithFrame:outerFrame] autorelease];
+                NSView *padContainer = [[[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, glassW, glassH)] autorelease];
                 padContainer.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 
                 [view removeFromSuperview];
@@ -724,8 +728,9 @@ API_AVAILABLE(macos(26.0))
                 [padContainer addSubview:view];
 
                 glass.contentView = padContainer;
+                [wrapper addSubview:glass];
 
-                [self horos_setView:glass];
+                [self horos_setView:wrapper];
                 self.bordered = NO;
                 return;
             }
@@ -742,7 +747,7 @@ API_AVAILABLE(macos(26.0))
         if ([self.view isKindOfClass:[HorosToolbarGlassWrapper class]])
         {
             if (size.width > 0 && size.width < 10000)
-                size.width += kHorosToolbarGlassPadX * 2.0;
+                size.width += (kHorosToolbarGlassPadX + kHorosToolbarGlassMarginX) * 2.0;
             if (size.height > 0 && size.height < 10000)
                 size.height += kHorosToolbarGlassPadY * 2.0;
         }
@@ -757,7 +762,7 @@ API_AVAILABLE(macos(26.0))
         if ([self.view isKindOfClass:[HorosToolbarGlassWrapper class]])
         {
             if (size.width > 0 && size.width < 10000)
-                size.width += kHorosToolbarGlassPadX * 2.0;
+                size.width += (kHorosToolbarGlassPadX + kHorosToolbarGlassMarginX) * 2.0;
             if (size.height > 0 && size.height < 10000)
                 size.height += kHorosToolbarGlassPadY * 2.0;
         }
