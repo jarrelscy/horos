@@ -69,6 +69,12 @@ NS_ASSUME_NONNULL_BEGIN
                            height:(NSUInteger)ny
                             depth:(NSUInteger)nz;
 
+/// Uploads an 8-bit ARGB8888 color secondary blending/fusion volume.
+- (BOOL)uploadBlendingVolumeARGB8:(const uint8_t *)data
+                            width:(NSUInteger)nx
+                           height:(NSUInteger)ny
+                            depth:(NSUInteger)nz;
+
 /// Releases the secondary blending volume texture.
 - (void)clearBlendingVolume;
 

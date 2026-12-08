@@ -46,11 +46,36 @@ struct HorosCachedVolumeBuffer {
     NSUInteger sliceCount = 0;
     NSUInteger byteLength = 0;
     BOOL isContiguous = NO;
-    uint32_t sampleFirstBits = 0;
-    uint32_t sampleMidBits = 0;
-    uint32_t sampleLastBits = 0;
+    uint64_t sampleHash = 0;
     id<MTLBuffer> buffer = nil;
 };
+
+static uint64_t computeContiguousFingerprint(const float *volBytes, NSUInteger floatCount)
+{
+    uint64_t h = 14695981039346656037ULL;
+    const NSUInteger samples = 64;
+    for (NSUInteger i = 0; i < samples; ++i) {
+        NSUInteger idx = (floatCount > 1) ? ((i * (floatCount - 1)) / (samples - 1)) : 0;
+        h ^= (uint64_t)floatBits(volBytes[idx]);
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static uint64_t computeSliceArrayFingerprint(const float * const *slicePtrs,
+                                             NSUInteger sliceFloats,
+                                             NSUInteger d)
+{
+    uint64_t h = 14695981039346656037ULL;
+    const NSUInteger samples = 64;
+    for (NSUInteger i = 0; i < samples; ++i) {
+        NSUInteger z = (d > 1) ? ((i * (d - 1)) / (samples - 1)) : 0;
+        NSUInteger p = (sliceFloats > 1) ? (((i * 2654435761ULL) % sliceFloats)) : 0;
+        h ^= (uint64_t)floatBits(slicePtrs[z][p]);
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
 
 static std::mutex gVolumeCacheMutex;
 static HorosCachedVolumeBuffer gVolumeCache;
@@ -65,9 +90,7 @@ static id<MTLBuffer> newOrCachedContiguousVolumeBuffer(id<MTLDevice> device,
     }
 
     const NSUInteger floatCount = byteLength / sizeof(float);
-    const uint32_t sFirst = floatBits(volBytes[0]);
-    const uint32_t sMid = floatBits(volBytes[floatCount / 2]);
-    const uint32_t sLast = floatBits(volBytes[floatCount - 1]);
+    const uint64_t sHash = computeContiguousFingerprint(volBytes, floatCount);
 
     {
         std::lock_guard<std::mutex> lock(gVolumeCacheMutex);
@@ -75,9 +98,7 @@ static id<MTLBuffer> newOrCachedContiguousVolumeBuffer(id<MTLDevice> device,
             gVolumeCache.isContiguous &&
             gVolumeCache.firstSlicePtr == volBytes &&
             gVolumeCache.byteLength == byteLength &&
-            gVolumeCache.sampleFirstBits == sFirst &&
-            gVolumeCache.sampleMidBits == sMid &&
-            gVolumeCache.sampleLastBits == sLast) {
+            gVolumeCache.sampleHash == sHash) {
             return [gVolumeCache.buffer retain];
         }
     }
@@ -98,9 +119,7 @@ static id<MTLBuffer> newOrCachedContiguousVolumeBuffer(id<MTLDevice> device,
         gVolumeCache.sliceCount = 1;
         gVolumeCache.byteLength = byteLength;
         gVolumeCache.isContiguous = YES;
-        gVolumeCache.sampleFirstBits = sFirst;
-        gVolumeCache.sampleMidBits = sMid;
-        gVolumeCache.sampleLastBits = sLast;
+        gVolumeCache.sampleHash = sHash;
     }
 
     return newBuf;
@@ -142,9 +161,7 @@ static id<MTLBuffer> newOrCachedSliceArrayVolumeBuffer(id<MTLDevice> device,
     }
 
     const float *lastPtr = slicePtrs[d - 1];
-    const uint32_t sFirst = floatBits(basePtr[0]);
-    const uint32_t sMid = floatBits(slicePtrs[d / 2][sliceFloats / 2]);
-    const uint32_t sLast = floatBits(lastPtr[sliceFloats - 1]);
+    const uint64_t sHash = computeSliceArrayFingerprint(slicePtrs, sliceFloats, d);
 
     {
         std::lock_guard<std::mutex> lock(gVolumeCacheMutex);
@@ -154,9 +171,7 @@ static id<MTLBuffer> newOrCachedSliceArrayVolumeBuffer(id<MTLDevice> device,
             gVolumeCache.lastSlicePtr == lastPtr &&
             gVolumeCache.sliceCount == d &&
             gVolumeCache.byteLength == totalBytes &&
-            gVolumeCache.sampleFirstBits == sFirst &&
-            gVolumeCache.sampleMidBits == sMid &&
-            gVolumeCache.sampleLastBits == sLast) {
+            gVolumeCache.sampleHash == sHash) {
             return [gVolumeCache.buffer retain];
         }
     }
@@ -181,9 +196,7 @@ static id<MTLBuffer> newOrCachedSliceArrayVolumeBuffer(id<MTLDevice> device,
         gVolumeCache.sliceCount = d;
         gVolumeCache.byteLength = totalBytes;
         gVolumeCache.isContiguous = NO;
-        gVolumeCache.sampleFirstBits = sFirst;
-        gVolumeCache.sampleMidBits = sMid;
-        gVolumeCache.sampleLastBits = sLast;
+        gVolumeCache.sampleHash = sHash;
     }
 
     return newBuf;

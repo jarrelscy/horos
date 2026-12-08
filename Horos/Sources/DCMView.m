@@ -8999,10 +8999,21 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
         BOOL isRGBSlice = (self.curDCM.isRGB || [self.curDCM thickSlabVRActivated] || self.curDCM.isLUT12Bit);
         float wl = curWL;
         float ww = curWW;
-        if (noScale)
+        if (isRGBSlice)
+        {
+            // baseAddr from compute8bitRepresentation is already windowed into [0..255] ARGB
+            wl = 127.5f;
+            ww = 255.0f;
+        }
+        else if (noScale)
         {
             wl = 127.0f;
             ww = 256.0f;
+        }
+        else if (ww == 0.0f)
+        {
+            wl = [self.curDCM fullwl];
+            ww = [self.curDCM fullww];
         }
 
         Horos2DSliceUniforms u;
@@ -9015,7 +9026,7 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
         u.pixelMode = isRGBSlice ? Horos2DPixelModeARGB8888 : Horos2DPixelModeGrayscaleFloat;
         u.useCLUT = colorTransfer ? 1u : 0u;
         u.useAlphaTable = 0u;
-        u.useTransferFunc = 0u;
+        u.useTransferFunc = (!isRGBSlice && [self.curDCM transferFunctionPtr] != NULL) ? 1u : 0u;
         u.invertOutput = 0u;
         u.isBlendingPass = 0u;
         u.redFactor = redFactor;
@@ -9033,7 +9044,20 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
             DCMPix *bPix = blendingView.curDCM;
             BOOL bIsRGB = (bPix.isRGB || [bPix thickSlabVRActivated] || bPix.isLUT12Bit);
             float bwl = 0.0f, bww = 0.0f;
-            [blendingView getWLWW:&bwl :&bww];
+            if (bIsRGB)
+            {
+                bwl = 127.5f;
+                bww = 255.0f;
+            }
+            else
+            {
+                [blendingView getWLWW:&bwl :&bww];
+                if (bww == 0.0f)
+                {
+                    bwl = [bPix fullwl];
+                    bww = [bPix fullww];
+                }
+            }
             float bpRatio = (bPix.pixelRatio != 0.0f) ? bPix.pixelRatio : 1.0f;
             simd_float4x4 blendMVP = [HorosMetal2DRenderer imageToNDCMatrixWithViewportWidth:W
                                                                                       height:H
@@ -9141,7 +9165,7 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
 
                 float bwl = 0.0f, bww = 0.0f;
                 [blendingView getWLWW:&bwl :&bww];
-                NSString *fmt = (curWW < 50.0f) ? @"%0.4f" : @"%0.0f";
+                NSString *fmt = (bww < 50.0f) ? @"%0.4f" : @"%0.0f";
                 CGFloat lx = (x2 / sf) + 4.0;
                 CGFloat lcy = vpLogical.height * 0.5;
                 [_metalRenderer drawString:[NSString stringWithFormat:fmt, bwl - bww * 0.5f] font:annotFont color:annotColor atTopLeftPx:NSMakePoint(lx, lcy + 120.0) align:0 viewportSize:vpLogical backingScale:sf withShadow:YES];
@@ -9498,7 +9522,7 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
                 hasCustomOSIROIs = YES;
         }
 #endif
-        if ((hasCustomSubDraw || hasCustomDrawAnyway || hasCustomOSIROIs) && annotations != annotNone)
+        if (hasCustomDrawAnyway || ((hasCustomSubDraw || hasCustomOSIROIs) && annotations != annotNone))
         {
             [_metalRenderer flushOverlayGeometry];
             [_metalRenderer compositeOpenGLOverlayWithBackingSize:backingRect.size drawBlock:^(CGLContextObj cgl_ctx, CGLPixelFormatObj cgl_pf) {
@@ -9514,14 +9538,19 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
                 glTranslatef(origin.x, -origin.y, 0.0f);
                 glScalef(1.0f, pRatio, 1.0f);
 
-#ifndef OSIRIX_LIGHT
-                if (hasCustomOSIROIs)
-                    [[OSIEnvironment sharedEnvironment] drawDCMView:self];
-#endif
-                if (hasCustomSubDraw)
+                if (annotations != annotNone)
                 {
-                    [self subDrawRect:backingRect];
-                    self.scaleValue = scaleValue;
+#ifndef OSIRIX_LIGHT
+                    if (hasCustomOSIROIs)
+                        [[OSIEnvironment sharedEnvironment] drawDCMView:self];
+#endif
+                    if (hasCustomSubDraw)
+                    {
+                        glPushMatrix();
+                        [self subDrawRect:backingRect];
+                        self.scaleValue = scaleValue;
+                        glPopMatrix();
+                    }
                 }
                 if (hasCustomDrawAnyway)
                     [self drawRectAnyway:backingRect];
@@ -11318,15 +11347,19 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
                         if (buf)
                         {
                             const unsigned char *src = (const unsigned char *)[rgbData bytes];
-                            long fullW = (long)renderSize.width;
-                            long fullH = (long)renderSize.height;
-                            long cropX = MAX(0L, MIN(fullW - outW, (long)smartCroppedRect.origin.x));
-                            long cropY = MAX(0L, MIN(fullH - outH, (long)smartCroppedRect.origin.y));
-                            for (long row = 0; row < outH; ++row)
+                            long fullW = (long)ceil(renderSize.width);
+                            long fullH = (long)ceil(renderSize.height);
+                            long cropX = MAX(0L, MIN(MAX(0L, fullW - outW), (long)smartCroppedRect.origin.x));
+                            long cropY = MAX(0L, MIN(MAX(0L, fullH - outH), (long)smartCroppedRect.origin.y));
+                            long copyW = MIN(outW, MAX(0L, fullW - cropX));
+                            long copyH = MIN(outH, MAX(0L, fullH - cropY));
+                            if (copyW < outW || copyH < outH)
+                                memset(buf, 0, (size_t)(outW * outH * 3));
+                            for (long row = 0; row < copyH; ++row)
                             {
                                 memcpy(buf + row * outW * 3,
                                        src + ((cropY + row) * fullW + cropX) * 3,
-                                       (size_t)(outW * 3));
+                                       (size_t)(copyW * 3));
                             }
                             return buf;
                         }
@@ -13243,11 +13276,16 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
                 }
                 else
                 {
-                    float *fImg = [self.curDCM computefImage];
+                    float *fImg = self.curDCM.subtractedfImage;
+                    if (!fImg)
+                        fImg = [self.curDCM computefImage];
                     if (!fImg)
                         fImg = self.curDCM.fImage;
                     if (fImg)
                         [_metalRenderer uploadPrimarySliceFloat:fImg width:self.curDCM.pwidth height:self.curDCM.pheight];
+                    float *tfPtr = [self.curDCM transferFunctionPtr];
+                    if (tfPtr != NULL)
+                        [_metalRenderer uploadTransferFunction:tfPtr];
                 }
 
                 [_metalRenderer uploadPrimaryCLUTRed:redTable green:greenTable blue:blueTable alpha:opaqueTable];
@@ -13269,14 +13307,17 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
                 }
                 else
                 {
-                    float *fImg = [bPix computefImage];
+                    float *fImg = bPix.subtractedfImage;
+                    if (!fImg)
+                        fImg = [bPix computefImage];
                     if (!fImg)
                         fImg = bPix.fImage;
                     if (fImg)
                         [_metalRenderer uploadBlendingSliceFloat:fImg width:bPix.pwidth height:bPix.pheight];
                 }
 
-                unsigned char *bred = nil, *bgreen = nil, *bblue = nil;
+                unsigned char *balpha = nil, *bred = nil, *bgreen = nil, *bblue = nil;
+                [blendingView colorTables:&balpha :&bred :&bgreen :&bblue];
                 if ([[[NSUserDefaults standardUserDefaults] stringForKey:@"PET Clut Mode"] isEqualToString:@"B/W Inverse"])
                 {
                     if (PETredTable == nil)
@@ -13290,7 +13331,7 @@ NSInteger studyCompare(ViewerController *v1, ViewerController *v2, void *context
                     [blendingView getCLUT:&bred :&bgreen :&bblue];
                 }
                 if (bred && bgreen && bblue)
-                    [_metalRenderer uploadBlendingCLUTRed:bred green:bgreen blue:bblue alpha:alphaTable];
+                    [_metalRenderer uploadBlendingCLUTRed:bred green:bgreen blue:bblue alpha:(balpha ? balpha : alphaTable)];
             }
             else
             {

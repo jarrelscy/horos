@@ -222,7 +222,7 @@ static inline float3 localPosToTexUV(
     uint3 dims)
 {
     float3 fDims = float3(max(dims.x, 1u), max(dims.y, 1u), max(dims.z, 1u));
-    float3 safeSpacing = max(spacing, float3(1e-6f));
+    float3 safeSpacing = select(spacing, float3(1e-6f), abs(spacing) < 1e-6f);
     float3 uv;
     uv.x = (pLocal.x / safeSpacing.x + 0.5f) / fDims.x;
     uv.y = (pLocal.y / safeSpacing.y + 0.5f) / fDims.y;
@@ -377,26 +377,33 @@ kernel void vr_raycast_kernel(
                 bool hasSample = false;
                 float maxRaw = -FLT_MAX;
                 float maxS = -FLT_MAX;
+                float3 maxRGB = float3(0.0f);
 
                 for (float t = tEnter; t <= tExit; t += stepSize) {
                     float3 pLocal = localOrigin + localDir * t;
                     float3 uv = localPosToTexUV(pLocal, u.volumeSpacing, u.zStartOffset, u.volumeDims);
                     float4 raw = primaryVol.sample(volSampler, uv);
-                    float rawVal = raw.r;
+                    float rawVal = (u.isRGB != 0u) ? (dot(raw.rgb, float3(0.299f, 0.587f, 0.114f)) * 255.0f) : raw.r;
                     float sVtk = (rawVal + u.scalarOffset) * u.valueFactor;
 
                     if (!hasSample || sVtk > maxS) {
                         maxS = sVtk;
                         maxRaw = rawVal;
+                        maxRGB = raw.rgb;
                         hasSample = true;
                     }
                 }
 
                 if (hasSample) {
-                    float lutU = clamp((maxS - u.lutMin) / lutDenom, 0.0f, 1.0f);
-                    float4 tf = primaryLUT.sample(lutSampler, lutU);
-                    accumA = clamp(tf.a, 0.0f, 1.0f);
-                    accumRGB = tf.rgb * accumA;
+                    if (u.isRGB != 0u) {
+                        accumRGB = maxRGB;
+                        accumA = 1.0f;
+                    } else {
+                        float lutU = clamp((maxS - u.lutMin) / lutDenom, 0.0f, 1.0f);
+                        float4 tf = primaryLUT.sample(lutSampler, lutU);
+                        accumA = clamp(tf.a, 0.0f, 1.0f);
+                        accumRGB = tf.rgb * accumA;
+                    }
                     fullDepthVal = maxRaw;
                 }
             }
@@ -404,48 +411,65 @@ kernel void vr_raycast_kernel(
                 bool hasSample = false;
                 float minRaw = FLT_MAX;
                 float minS = FLT_MAX;
+                float3 minRGB = float3(0.0f);
 
                 for (float t = tEnter; t <= tExit; t += stepSize) {
                     float3 pLocal = localOrigin + localDir * t;
                     float3 uv = localPosToTexUV(pLocal, u.volumeSpacing, u.zStartOffset, u.volumeDims);
                     float4 raw = primaryVol.sample(volSampler, uv);
-                    float rawVal = raw.r;
+                    float rawVal = (u.isRGB != 0u) ? (dot(raw.rgb, float3(0.299f, 0.587f, 0.114f)) * 255.0f) : raw.r;
                     float sVtk = (rawVal + u.scalarOffset) * u.valueFactor;
 
                     if (!hasSample || sVtk < minS) {
                         minS = sVtk;
                         minRaw = rawVal;
+                        minRGB = raw.rgb;
                         hasSample = true;
                     }
                 }
 
                 if (hasSample) {
-                    float lutU = clamp((minS - u.lutMin) / lutDenom, 0.0f, 1.0f);
-                    float4 tf = primaryLUT.sample(lutSampler, lutU);
-                    accumA = clamp(tf.a, 0.0f, 1.0f);
-                    accumRGB = tf.rgb * accumA;
+                    if (u.isRGB != 0u) {
+                        accumRGB = minRGB;
+                        accumA = 1.0f;
+                    } else {
+                        float lutU = clamp((minS - u.lutMin) / lutDenom, 0.0f, 1.0f);
+                        float4 tf = primaryLUT.sample(lutSampler, lutU);
+                        accumA = clamp(tf.a, 0.0f, 1.0f);
+                        accumRGB = tf.rgb * accumA;
+                    }
                     fullDepthVal = minRaw;
                 }
             }
             else // Horos3DBlendModeMeanIP
             {
                 float sumRaw = 0.0f;
+                float3 sumRGB = float3(0.0f);
                 float count = 0.0f;
 
                 for (float t = tEnter; t <= tExit; t += stepSize) {
                     float3 pLocal = localOrigin + localDir * t;
                     float3 uv = localPosToTexUV(pLocal, u.volumeSpacing, u.zStartOffset, u.volumeDims);
                     float4 raw = primaryVol.sample(volSampler, uv);
-                    sumRaw += raw.r;
+                    if (u.isRGB != 0u) {
+                        sumRGB += raw.rgb;
+                        sumRaw += dot(raw.rgb, float3(0.299f, 0.587f, 0.114f)) * 255.0f;
+                    } else {
+                        sumRaw += raw.r;
+                    }
                     count += 1.0f;
                 }
 
                 if (count > 0.0f) {
                     float meanRaw = sumRaw / count;
-                    float meanS = (meanRaw + u.scalarOffset) * u.valueFactor;
-                    float lutU = clamp((meanS - u.lutMin) / lutDenom, 0.0f, 1.0f);
-                    float4 tf = primaryLUT.sample(lutSampler, lutU);
-                    accumRGB = tf.rgb;
+                    if (u.isRGB != 0u) {
+                        accumRGB = sumRGB / count;
+                    } else {
+                        float meanS = (meanRaw + u.scalarOffset) * u.valueFactor;
+                        float lutU = clamp((meanS - u.lutMin) / lutDenom, 0.0f, 1.0f);
+                        float4 tf = primaryLUT.sample(lutSampler, lutU);
+                        accumRGB = tf.rgb;
+                    }
                     accumA = 1.0f;
                     fullDepthVal = meanRaw;
                 }
@@ -458,11 +482,13 @@ kernel void vr_raycast_kernel(
         float3 bOrigin = (u.worldToBlendVolume * float4(rayOrigin, 1.0f)).xyz;
         float3 bDir = (u.worldToBlendVolume * float4(rayDir, 0.0f)).xyz;
 
-        float3 bBoxMin = float3(0.0f, 0.0f, u.blendZStartOffset);
-        float3 bBoxMax = float3(
+        float3 bP0 = float3(0.0f, 0.0f, u.blendZStartOffset);
+        float3 bP1 = float3(
             float(max(u.blendDims.x, 1u) - 1u) * u.blendSpacing.x,
             float(max(u.blendDims.y, 1u) - 1u) * u.blendSpacing.y,
             u.blendZStartOffset + float(max(u.blendDims.z, 1u) - 1u) * u.blendSpacing.z);
+        float3 bBoxMin = min(bP0, bP1);
+        float3 bBoxMax = max(bP0, bP1);
 
         float btEnter = tClipMin;
         float btExit = tClipMax;
@@ -472,7 +498,7 @@ kernel void vr_raycast_kernel(
             float3 blendRGB = float3(0.0f);
             float blendA = 0.0f;
 
-            if (u.blendModeSecondary == 0u) {
+            if (u.blendModeSecondary == Horos3DBlendModeComposite) {
                 for (float t = btEnter; t <= btExit; t += stepSize) {
                     float3 pLocal = bOrigin + bDir * t;
                     float3 uv = localPosToTexUV(pLocal, u.blendSpacing, u.blendZStartOffset, u.blendDims);
@@ -495,31 +521,81 @@ kernel void vr_raycast_kernel(
                         }
                     }
                 }
-            } else {
+            } else if (u.blendModeSecondary == Horos3DBlendModeMIP) {
                 bool hasSample = false;
                 float maxS = -FLT_MAX;
+                float3 maxRGB = float3(0.0f);
                 for (float t = btEnter; t <= btExit; t += stepSize) {
                     float3 pLocal = bOrigin + bDir * t;
                     float3 uv = localPosToTexUV(pLocal, u.blendSpacing, u.blendZStartOffset, u.blendDims);
                     float4 raw = blendVol.sample(volSampler, uv);
-                    float sVtk = (raw.r + u.blendScalarOffset) * u.blendValueFactor;
+                    float scalarRaw = (u.blendIsRGB != 0u)
+                        ? (dot(raw.rgb, float3(0.299f, 0.587f, 0.114f)) * 255.0f)
+                        : raw.r;
+                    float sVtk = (scalarRaw + u.blendScalarOffset) * u.blendValueFactor;
                     if (!hasSample || sVtk > maxS) {
                         maxS = sVtk;
+                        maxRGB = raw.rgb;
                         hasSample = true;
                     }
                 }
                 if (hasSample) {
                     float lutU = clamp((maxS - u.blendLutMin) / bLutDenom, 0.0f, 1.0f);
                     float4 tf = blendLUT.sample(lutSampler, lutU);
-                    blendRGB = tf.rgb;
                     blendA = clamp(tf.a, 0.0f, 1.0f);
+                    blendRGB = ((u.blendIsRGB != 0u) ? maxRGB : tf.rgb) * blendA;
+                }
+            } else if (u.blendModeSecondary == Horos3DBlendModeMinIP) {
+                bool hasSample = false;
+                float minS = FLT_MAX;
+                float3 minRGB = float3(0.0f);
+                for (float t = btEnter; t <= btExit; t += stepSize) {
+                    float3 pLocal = bOrigin + bDir * t;
+                    float3 uv = localPosToTexUV(pLocal, u.blendSpacing, u.blendZStartOffset, u.blendDims);
+                    float4 raw = blendVol.sample(volSampler, uv);
+                    float scalarRaw = (u.blendIsRGB != 0u)
+                        ? (dot(raw.rgb, float3(0.299f, 0.587f, 0.114f)) * 255.0f)
+                        : raw.r;
+                    float sVtk = (scalarRaw + u.blendScalarOffset) * u.blendValueFactor;
+                    if (!hasSample || sVtk < minS) {
+                        minS = sVtk;
+                        minRGB = raw.rgb;
+                        hasSample = true;
+                    }
+                }
+                if (hasSample) {
+                    float lutU = clamp((minS - u.blendLutMin) / bLutDenom, 0.0f, 1.0f);
+                    float4 tf = blendLUT.sample(lutSampler, lutU);
+                    blendA = clamp(tf.a, 0.0f, 1.0f);
+                    blendRGB = ((u.blendIsRGB != 0u) ? minRGB : tf.rgb) * blendA;
+                }
+            } else { // Horos3DBlendModeMeanIP
+                float sumS = 0.0f;
+                float3 sumRGB = float3(0.0f);
+                float count = 0.0f;
+                for (float t = btEnter; t <= btExit; t += stepSize) {
+                    float3 pLocal = bOrigin + bDir * t;
+                    float3 uv = localPosToTexUV(pLocal, u.blendSpacing, u.blendZStartOffset, u.blendDims);
+                    float4 raw = blendVol.sample(volSampler, uv);
+                    float scalarRaw = (u.blendIsRGB != 0u)
+                        ? (dot(raw.rgb, float3(0.299f, 0.587f, 0.114f)) * 255.0f)
+                        : raw.r;
+                    sumS += (scalarRaw + u.blendScalarOffset) * u.blendValueFactor;
+                    sumRGB += raw.rgb;
+                    count += 1.0f;
+                }
+                if (count > 0.0f) {
+                    float lutU = clamp((sumS / count - u.blendLutMin) / bLutDenom, 0.0f, 1.0f);
+                    float4 tf = blendLUT.sample(lutSampler, lutU);
+                    blendA = clamp(tf.a, 0.0f, 1.0f);
+                    blendRGB = ((u.blendIsRGB != 0u) ? (sumRGB / count) : tf.rgb) * blendA;
                 }
             }
 
-            float bf = clamp(u.blendFactor, 0.0f, 1.0f);
-            float bAlpha = blendA * bf;
-            accumRGB = blendRGB * bf + (1.0f - bAlpha) * accumRGB;
-            accumA = clamp(bAlpha + (1.0f - bAlpha) * accumA, 0.0f, 1.0f);
+            // blendingOpacityTransferFunction already scales alpha by blendingFactor;
+            // blendRGB is premultiplied by blendA.
+            accumRGB = blendRGB + (1.0f - blendA) * accumRGB;
+            accumA = clamp(blendA + (1.0f - blendA) * accumA, 0.0f, 1.0f);
         }
     }
 

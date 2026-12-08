@@ -793,6 +793,7 @@ public:
 - (void) setBlendingMode: (long) modeID
 {
     if( blendingController == nil) return;
+    _metalBlendingRenderingMode = modeID;
     
     switch( modeID)
     {
@@ -809,6 +810,7 @@ public:
             if( blendingVolumeMapper) blendingVolumeMapper->SetBlendModeToMinimumIntensity();
             break;
     }
+    [self setNeedsDisplay:YES];
 }
 
 - (long) mode
@@ -2361,10 +2363,10 @@ public:
             NSUInteger bnz = [blendingPixList count];
             if (_metalBlendVolumeDirty)
             {
-                [_metal3DRenderer uploadBlendingVolumeFloat:blendingData
-                                                      width:bnx
-                                                     height:bny
-                                                      depth:bnz];
+                if (isBlendingRGB)
+                    [_metal3DRenderer uploadBlendingVolumeARGB8:(const uint8_t *)blendingData width:bnx height:bny depth:bnz];
+                else
+                    [_metal3DRenderer uploadBlendingVolumeFloat:blendingData width:bnx height:bny depth:bnz];
             }
             if (_metal3DBlendingRenderer != nil)
             {
@@ -2662,12 +2664,26 @@ public:
         u.blendIsRGB = isBlendingRGB ? 1u : 0u;
         u.blendSpacing = simd_make_float3((float)bSpacing[0], (float)bSpacing[1], (float)bSpacing[2]);
         u.blendZStartOffset = (bnz > 2) ? (float)bSpacing[2] : 0.0f;
-        u.blendScalarOffset = blendingOFFSET16;
-        u.blendValueFactor = blendingValueFactor;
+        if (isBlendingRGB)
+        {
+            u.blendScalarOffset = 0.0f;
+            u.blendValueFactor = 1.0f;
+        }
+        else
+        {
+            u.blendScalarOffset = blendingOFFSET16;
+            u.blendValueFactor = blendingValueFactor;
+        }
         u.blendLutMin = _metalBlendLutMin;
         u.blendLutMax = _metalBlendLutMax;
         u.blendFactor = fminf(fmaxf(blendingFactor / 256.0f, 0.0f), 1.0f);
-        u.blendModeSecondary = (u.blendMode == Horos3DBlendModeMIP) ? 1u : 0u;
+        switch (_metalBlendingRenderingMode)
+        {
+            case 1:  u.blendModeSecondary = Horos3DBlendModeMIP; break;
+            case 2:  u.blendModeSecondary = Horos3DBlendModeMinIP; break;
+            case 3:  u.blendModeSecondary = Horos3DBlendModeMeanIP; break;
+            default: u.blendModeSecondary = Horos3DBlendModeComposite; break;
+        }
     }
 
     return u;
@@ -2683,6 +2699,13 @@ public:
                                                      bestQuality:bestQuality
                                                   writeFullDepth:writeFullDepth];
     u.hasBlendingVolume = 0u;
+    switch (_metalBlendingRenderingMode)
+    {
+        case 1:  u.blendMode = Horos3DBlendModeMIP; break;
+        case 2:  u.blendMode = Horos3DBlendModeMinIP; break;
+        case 3:  u.blendMode = Horos3DBlendModeMeanIP; break;
+        default: u.blendMode = Horos3DBlendModeComposite; break;
+    }
 
     if (blendingVolume != NULL && blendingVolume->GetMatrix() != NULL)
     {
@@ -2956,7 +2979,12 @@ public:
         {
             [self computeOrientationText];
             
-            if ([self isMetal3DActive] && volume != NULL && aCamera != NULL)
+            BOOL needsVTKOverlayOrStereo =
+                (croppingBox != NULL && croppingBox->GetEnabled()) ||
+                ([ROIPoints count] > 0) ||
+                (aRenderer != NULL && aRenderer->GetRenderWindow() != NULL && aRenderer->GetRenderWindow()->GetStereoRender()) ||
+                (aRenderer != NULL && volume != NULL && !aRenderer->HasViewProp(volume));
+            if ([self isMetal3DActive] && !needsVTKOverlayOrStereo && volume != NULL && aCamera != NULL)
             {
                 [self initializeVTKRenderWindowIfNeeded];
                 if (aRenderer != NULL && aRenderer->GetRenderWindow() != NULL)
@@ -3035,10 +3063,9 @@ public:
                     *(data+1+[firstObject pwidth]) = secondPixel;
                     
                     //					vImageConvert_FTo16U( &srcf, &dst8, -OFFSET16, 1./valueFactor, 0);
+                    _metalVolumeDirty = YES;
                     if (data8 != NULL)
                         [BrowserController multiThreadedImageConvert: @"FTo16U" :&srcf :&dst8 :-OFFSET16 :1./valueFactor];
-                    else
-                        _metalVolumeDirty = YES;
                 }
                 
                 //				if( [[NSUserDefaults standardUserDefaults] boolForKey: @"dontAutoCropScissors"] == NO)
@@ -5752,9 +5779,11 @@ public:
     }
     else
     {
+        _metalVolumeDirty = YES;
+        if (blendingPixList != nil)
+            _metalBlendVolumeDirty = YES;
         if( isRGB == NO)
         {
-            _metalVolumeDirty = YES;
             if (data8 != NULL)
                 [BrowserController multiThreadedImageConvert: @"FTo16U" :&srcf :&dst8 :-OFFSET16 :1./valueFactor];
         }
@@ -7175,6 +7204,7 @@ public:
             if( blendingData != [blendingController volumePtr])
             {
                 blendingData = [blendingController volumePtr];
+                _metalBlendVolumeDirty = YES;
                 
                 if( isRGB)
                 {
@@ -7999,6 +8029,8 @@ public:
                                                          height:targetH
                                                     bestQuality:YES
                                                  writeFullDepth:NO];
+                        if (!blendingView)
+                            u.hasBlendingVolume = 0u;
                         NSMutableData *rgbaData = nil;
                         if ([metalRenderer renderOffscreenWithUniforms:u outRGBA8:&rgbaData outFullDepthFloat:NULL] &&
                             rgbaData != nil &&
@@ -10110,6 +10142,7 @@ static NSString * const O2PasteboardTypeEventModifierFlags = @"com.opensource.os
 {
     if(data8) free(data8);
     data8 = someData;
+    _metalVolumeDirty = YES;
 }
 
 

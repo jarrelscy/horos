@@ -421,6 +421,7 @@ typedef char* VTKStereoVRView;
 	BOOL							_metalIsLowRes;
 	float							_metalLutMin, _metalLutMax;
 	float							_metalBlendLutMin, _metalBlendLutMax;
+	long							_metalBlendingRenderingMode;
 
 #ifdef _STEREO_VISION_
 	//Added SilvanWidmer 10-08-09

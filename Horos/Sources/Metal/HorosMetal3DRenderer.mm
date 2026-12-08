@@ -633,6 +633,23 @@ static const NSUInteger kHorosMetalMax3DTextureDim = 2048;
     return YES;
 }
 
+- (BOOL)uploadBlendingVolumeARGB8:(const uint8_t *)data
+                            width:(NSUInteger)nx
+                           height:(NSUInteger)ny
+                            depth:(NSUInteger)nz
+{
+    NSUInteger nz_vtk = (nz > 2) ? (nz - 2) : nz;
+    id<MTLTexture> tex = [self new3DRGBATextureFromARGB8Data:data width:nx height:ny depth:nz_vtk];
+    if (!tex) {
+        return NO;
+    }
+
+    [_blendingVolumeTexture release];
+    _blendingVolumeTexture = tex;
+    _blendingVolumeDims = simd_make_uint3((uint32_t)nx, (uint32_t)ny, (uint32_t)nz_vtk);
+    return YES;
+}
+
 - (void)clearBlendingVolume
 {
     [_blendingVolumeTexture release];
