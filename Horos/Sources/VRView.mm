@@ -3118,6 +3118,8 @@ public:
 
 - (float) blendingImageSampleDistance
 {
+    if ([self isMetal3DActive])
+        return 1.0f;
     if( blendingVolumeMapper)
         return blendingVolumeMapper->GetRayCastImage()->GetImageSampleDistance();
     else
@@ -3126,6 +3128,8 @@ public:
 
 - (float) imageSampleDistance
 {
+    if ([self isMetal3DActive])
+        return 1.0f;
     if( volumeMapper)
         return volumeMapper->GetRayCastImage()->GetImageSampleDistance();
     else
@@ -7832,6 +7836,14 @@ public:
                             if (outBuf != NULL)
                             {
                                 memcpy(outBuf, depthData.bytes, (size_t)targetW * (size_t)targetH * sizeof(float));
+                                vtkFixedPointVolumeRayCastMapper *activeMapper = blendingView ? blendingVolumeMapper : volumeMapper;
+                                if (activeMapper != NULL && activeMapper->GetRayCastImage() != NULL)
+                                {
+                                    vtkFixedPointRayCastImage *rci = activeMapper->GetRayCastImage();
+                                    rci->SetImageSampleDistance(1.0f);
+                                    rci->SetImageOrigin(0, 0);
+                                    rci->SetImageInUseSize((int)targetW, (int)targetH);
+                                }
                                 *w = (long)targetW;
                                 *h = (long)targetH;
                                 *rgb = NO;
@@ -7869,6 +7881,14 @@ public:
                                     dst[3] = src[2];
                                     src += 4;
                                     dst += 4;
+                                }
+                                vtkFixedPointVolumeRayCastMapper *activeMapper = blendingView ? blendingVolumeMapper : volumeMapper;
+                                if (activeMapper != NULL && activeMapper->GetRayCastImage() != NULL)
+                                {
+                                    vtkFixedPointRayCastImage *rci = activeMapper->GetRayCastImage();
+                                    rci->SetImageSampleDistance(1.0f);
+                                    rci->SetImageOrigin(0, 0);
+                                    rci->SetImageInUseSize((int)targetW, (int)targetH);
                                 }
                                 *w = (long)targetW;
                                 *h = (long)targetH;
