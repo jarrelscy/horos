@@ -645,13 +645,13 @@ static BOOL protectedReentryWindowDidResize = NO;
 #if defined(__MAC_26_0)
 #import <objc/runtime.h>
 
-static const CGFloat kHorosToolbarGlassCornerRadius = 8.0;
-static const CGFloat kHorosToolbarGlassPadX = 5.0;
-static const CGFloat kHorosToolbarGlassMarginX = 4.0;
+static const CGFloat kHorosToolbarGlassCornerRadius = 6.0;
+static const CGFloat kHorosToolbarGlassPadX = 6.0;
+static const CGFloat kHorosToolbarGlassMarginX = 3.0;
 static const CGFloat kHorosToolbarGlassPadY = 0.0;
 
 API_AVAILABLE(macos(26.0))
-@interface HorosToolbarGlassWrapper : NSView
+@interface HorosToolbarGlassWrapper : NSGlassEffectContainerView
 @end
 
 @implementation HorosToolbarGlassWrapper
@@ -714,6 +714,10 @@ API_AVAILABLE(macos(26.0))
                 CGFloat outerW = glassW + kHorosToolbarGlassMarginX * 2.0;
 
                 HorosToolbarGlassWrapper *wrapper = [[[HorosToolbarGlassWrapper alloc] initWithFrame:NSMakeRect(0.0, 0.0, outerW, glassH)] autorelease];
+                wrapper.spacing = 0.0;
+
+                NSView *outerContent = [[[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, outerW, glassH)] autorelease];
+                outerContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 
                 NSGlassEffectView *glass = [[[NSGlassEffectView alloc] initWithFrame:NSMakeRect(kHorosToolbarGlassMarginX, 0.0, glassW, glassH)] autorelease];
                 glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -728,7 +732,8 @@ API_AVAILABLE(macos(26.0))
                 [padContainer addSubview:view];
 
                 glass.contentView = padContainer;
-                [wrapper addSubview:glass];
+                [outerContent addSubview:glass];
+                wrapper.contentView = outerContent;
 
                 [self horos_setView:wrapper];
                 self.bordered = NO;
