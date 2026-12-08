@@ -2825,7 +2825,8 @@ public:
             }
         }
         [self _syncMetalVolumeAndTFIfNeeded];
-        return;
+        if (_metal3DRenderer != nil && _metal3DRenderer.hasPrimaryVolume)
+            return;
     }
 
     if( volumeMapper)
@@ -3140,10 +3141,29 @@ public:
     ROIUPDATE = NO;
 }
 
+- (float) _metalImageSampleDistance
+{
+    NSRect boundsRect = [self bounds];
+    double targetW = floor(boundsRect.size.width + 0.5);
+    if (aRenderer != NULL && aRenderer->GetRenderWindow() != NULL && targetW > 0.0)
+    {
+        int *renSize = aRenderer->GetRenderWindow()->GetSize();
+        if (renSize != NULL && renSize[0] > 0)
+        {
+            float ratio = (float)((double)renSize[0] / targetW);
+            if (isfinite(ratio) && ratio > 0.0f)
+                return ratio;
+        }
+    }
+    if (self.window != nil && self.window.backingScaleFactor > 0.0)
+        return (float)self.window.backingScaleFactor;
+    return 1.0f;
+}
+
 - (float) blendingImageSampleDistance
 {
-    if ([self isMetal3DActive])
-        return 1.0f;
+    if ([self isMetal3DActive] && _metal3DBlendingRenderer != nil && _metal3DBlendingRenderer.hasPrimaryVolume)
+        return [self _metalImageSampleDistance];
     if( blendingVolumeMapper)
         return blendingVolumeMapper->GetRayCastImage()->GetImageSampleDistance();
     else
@@ -3152,8 +3172,8 @@ public:
 
 - (float) imageSampleDistance
 {
-    if ([self isMetal3DActive])
-        return 1.0f;
+    if ([self isMetal3DActive] && _metal3DRenderer != nil && _metal3DRenderer.hasPrimaryVolume)
+        return [self _metalImageSampleDistance];
     if( volumeMapper)
         return volumeMapper->GetRayCastImage()->GetImageSampleDistance();
     else
@@ -3365,11 +3385,15 @@ public:
         
         if( isnan( length) || length < 0.00001 || length > 1000)
         {
-            double viewH = (double)[self bounds].size.height;
-            if (viewH <= 0.0 && aRenderer != NULL)
+            double viewH = 0.0;
+            if (aRenderer != NULL)
             {
                 int *sz = aRenderer->GetSize();
                 if (sz != NULL && sz[1] > 0) viewH = (double)sz[1];
+            }
+            if (viewH <= 0.0)
+            {
+                viewH = (double)[self convertRectToBacking:[self bounds]].size.height;
             }
             if (viewH > 0.0)
             {
@@ -7343,7 +7367,8 @@ public:
             NSLog(@"Flip !!");
         }
         
-        factor = superSampling / [firstObject pixelSpacingX];
+        if ([firstObject pixelSpacingX] > 0)
+            factor = superSampling / [firstObject pixelSpacingX];
         
         if( [firstObject pixelSpacingX] == 0 || [firstObject pixelSpacingY] == 0) reader->SetDataSpacing( 1, 1, sliceThickness);
         else reader->SetDataSpacing( factor*[firstObject pixelSpacingX], factor*[firstObject pixelSpacingY], factor * sliceThickness);
@@ -7827,6 +7852,16 @@ public:
                                          : (volume != NULL));
         if (canUseMetal)
         {
+            [self initializeVTKRenderWindowIfNeeded];
+            if (aRenderer != NULL && aRenderer->GetRenderWindow() != NULL)
+            {
+                NSRect b = [self bounds];
+                int rw = (int)fmax(0.0, floor(b.size.width + 0.5));
+                int rh = (int)fmax(0.0, floor(b.size.height + 0.5));
+                int *curSize = aRenderer->GetRenderWindow()->GetSize();
+                if (rw > 0 && rh > 0 && (curSize == NULL || curSize[0] != rw || curSize[1] != rh))
+                    aRenderer->GetRenderWindow()->SetSize(rw, rh);
+            }
             [self _syncMetalVolumeAndTFIfNeeded];
 
             HorosMetal3DRenderer *metalRenderer = blendingView ? _metal3DBlendingRenderer : _metal3DRenderer;
@@ -7873,10 +7908,11 @@ public:
                                 if (activeMapper != NULL && activeMapper->GetRayCastImage() != NULL)
                                 {
                                     vtkFixedPointRayCastImage *rci = activeMapper->GetRayCastImage();
-                                    rci->SetImageSampleDistance(1.0f);
+                                    rci->SetImageSampleDistance([self _metalImageSampleDistance]);
                                     rci->SetImageOrigin(0, 0);
                                     rci->SetImageInUseSize((int)targetW, (int)targetH);
                                 }
+
                                 *w = (long)targetW;
                                 *h = (long)targetH;
                                 *rgb = NO;
@@ -7919,7 +7955,7 @@ public:
                                 if (activeMapper != NULL && activeMapper->GetRayCastImage() != NULL)
                                 {
                                     vtkFixedPointRayCastImage *rci = activeMapper->GetRayCastImage();
-                                    rci->SetImageSampleDistance(1.0f);
+                                    rci->SetImageSampleDistance([self _metalImageSampleDistance]);
                                     rci->SetImageOrigin(0, 0);
                                     rci->SetImageInUseSize((int)targetW, (int)targetH);
                                 }
@@ -7959,6 +7995,27 @@ public:
             
             int size[2];
             rayCastImage->GetImageInUseSize( size);
+            if (im == NULL || size[0] <= 0 || size[1] <= 0)
+            {
+                if (!blendingView) [self _ensureCPUData8Ready];
+                [self initializeVTKRenderWindowIfNeeded];
+                if (aRenderer != NULL && _cocoaRenderWindow != NULL)
+                {
+                    aRenderer->SetDraw(0);
+                    dontRenderVolumeRenderingOsiriX = 0;
+                    mapper->SetIntermixIntersectingGeometry(0);
+                    _cocoaRenderWindow->UpdateContext();
+                    _cocoaRenderWindow->MakeCurrent();
+                    mapper->Render(aRenderer, blendingView ? blendingVolume : volume);
+                    dontRenderVolumeRenderingOsiriX = 1;
+                    im = rayCastImage->GetImage();
+                    rayCastImage->GetImageMemorySize(fullSize);
+                    rayCastImage->GetImageInUseSize(size);
+                }
+            }
+
+            if (im == NULL || size[0] <= 0 || size[1] <= 0)
+                return nil;
             
             *w = size[0];
             *h = size[1];
