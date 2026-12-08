@@ -2903,6 +2903,34 @@ public:
     }
 }
 
+- (void)_invokeMetalSafeInteractorEvent:(unsigned long)eventId
+{
+    vtkCocoaRenderWindowInteractor *rwi = [self getInteractor];
+    if (rwi == NULL) return;
+    if ([self isMetal3DActive])
+    {
+        [self initializeVTKRenderWindowIfNeeded];
+        if (aRenderer != NULL && aRenderer->GetRenderWindow() != NULL)
+        {
+            NSRect b = [self bounds];
+            int rw = (int)fmax(0.0, floor(b.size.width + 0.5));
+            int rh = (int)fmax(0.0, floor(b.size.height + 0.5));
+            int *curSize = aRenderer->GetRenderWindow()->GetSize();
+            if (rw > 0 && rh > 0 && (curSize == NULL || curSize[0] != rw || curSize[1] != rh))
+                aRenderer->GetRenderWindow()->SetSize(rw, rh);
+        }
+        int prevDraw = (aRenderer != NULL) ? aRenderer->GetDraw() : 1;
+        if (aRenderer != NULL) aRenderer->SetDraw(0);
+        rwi->InvokeEvent(eventId, NULL);
+        if (aRenderer != NULL) aRenderer->SetDraw(prevDraw);
+        [self setNeedsDisplay:YES];
+    }
+    else
+    {
+        rwi->InvokeEvent(eventId, NULL);
+    }
+}
+
 - (void) drawRect:(NSRect)aRect
 {
     if( drawLock == nil) drawLock = [[NSRecursiveLock alloc] init];
@@ -2930,6 +2958,16 @@ public:
             
             if ([self isMetal3DActive] && volume != NULL && aCamera != NULL)
             {
+                [self initializeVTKRenderWindowIfNeeded];
+                if (aRenderer != NULL && aRenderer->GetRenderWindow() != NULL)
+                {
+                    NSRect b = [self bounds];
+                    int rw = (int)fmax(0.0, floor(b.size.width + 0.5));
+                    int rh = (int)fmax(0.0, floor(b.size.height + 0.5));
+                    int *curSize = aRenderer->GetRenderWindow()->GetSize();
+                    if (rw > 0 && rh > 0 && (curSize == NULL || curSize[0] != rw || curSize[1] != rh))
+                        aRenderer->GetRenderWindow()->SetSize(rw, rh);
+                }
                 [self _syncMetalVolumeAndTFIfNeeded];
 
                 CGFloat scale = (self.window != nil && self.window.backingScaleFactor > 0.0) ? self.window.backingScaleFactor : 1.0;
@@ -4198,7 +4236,7 @@ public:
                 controlDown = 1;
                 [self getInteractor]->SetEventInformation((int) mouseLoc.x, (int) mouseLoc.y, controlDown, shiftDown);
                 [self computeOrientationText];
-                [self getInteractor]->InvokeEvent(vtkCommand::MouseMoveEvent, NULL);
+                [self _invokeMetalSafeInteractorEvent:vtkCommand::MouseMoveEvent];
                 [[NSNotificationCenter defaultCenter] postNotificationName: OsirixVRCameraDidChangeNotification object:self  userInfo: nil];
                 break;
                 
@@ -4227,7 +4265,7 @@ public:
                     controlDown = 0;
                     [self getInteractor]->SetEventInformation((int)mouseLoc.x, (int)mouseLoc.y, controlDown, shiftDown);
                     [self computeOrientationText];
-                    [self getInteractor]->InvokeEvent(vtkCommand::MouseMoveEvent, NULL);
+                    [self _invokeMetalSafeInteractorEvent:vtkCommand::MouseMoveEvent];
                     [[NSNotificationCenter defaultCenter] postNotificationName: OsirixVRCameraDidChangeNotification object:self  userInfo: nil];
                 }
             }
@@ -4236,7 +4274,7 @@ public:
                 shiftDown = 1;
                 controlDown = 0;
                 [self getInteractor]->SetEventInformation((int) mouseLoc.x, (int) mouseLoc.y, controlDown, shiftDown);
-                [self getInteractor]->InvokeEvent(vtkCommand::MouseMoveEvent, NULL);
+                [self _invokeMetalSafeInteractorEvent:vtkCommand::MouseMoveEvent];
                 [[NSNotificationCenter defaultCenter] postNotificationName: OsirixVRCameraDidChangeNotification object:self  userInfo: nil];
                 break;
                 
@@ -4277,7 +4315,7 @@ public:
         int controlDown = 1;
         [self getInteractor]->SetEventInformation((int) mouseLoc.x, (int) mouseLoc.y, controlDown, shiftDown);
         [self computeLength];
-        [self getInteractor]->InvokeEvent(vtkCommand::MouseMoveEvent, NULL);
+        [self _invokeMetalSafeInteractorEvent:vtkCommand::MouseMoveEvent];
         [[NSNotificationCenter defaultCenter] postNotificationName: OsirixVRCameraDidChangeNotification object:self  userInfo: nil];
     }
     else
@@ -4358,7 +4396,7 @@ public:
                     if( blendingVolumeMapper)
                         blendingVolumeMapper->SetMinimumImageSampleDistance( LOD);
                     
-                    [self getInteractor]->InvokeEvent(vtkCommand::LeftButtonReleaseEvent, NULL);
+                    [self _invokeMetalSafeInteractorEvent:vtkCommand::LeftButtonReleaseEvent];
                     [[NSNotificationCenter defaultCenter] postNotificationName: OsirixVRCameraDidChangeNotification object:self  userInfo: nil];
                 }
             }
@@ -4376,7 +4414,7 @@ public:
                 if( blendingVolumeMapper)
                     blendingVolumeMapper->SetMinimumImageSampleDistance( LOD);
                 
-                [self getInteractor]->InvokeEvent(vtkCommand::LeftButtonReleaseEvent, NULL);
+                [self _invokeMetalSafeInteractorEvent:vtkCommand::LeftButtonReleaseEvent];
                 [[NSNotificationCenter defaultCenter] postNotificationName: OsirixVRCameraDidChangeNotification object:self  userInfo: nil];
                 break;
             case tZoom:
@@ -4417,7 +4455,7 @@ public:
         if( projectionMode != 2)
         {
             [self computeLength];
-            [self getInteractor]->InvokeEvent(vtkCommand::LeftButtonReleaseEvent, NULL);
+            [self _invokeMetalSafeInteractorEvent:vtkCommand::LeftButtonReleaseEvent];
         }
         else
         {
@@ -4454,7 +4492,7 @@ public:
     if (_contextualMenuActive)
     {
         _contextualMenuActive = NO;
-        [self getInteractor]->InvokeEvent(vtkCommand::LeftButtonReleaseEvent, NULL);
+        [self _invokeMetalSafeInteractorEvent:vtkCommand::LeftButtonReleaseEvent];
         return;
     }
     
@@ -4788,7 +4826,7 @@ public:
             
             mouseLoc = _mouseLocStart = [self convertPointToBacking: [theEvent locationInWindow]];
             [self getInteractor]->SetEventInformation((int) mouseLoc.x, (int) mouseLoc.y, controlDown, shiftDown);
-            [self getInteractor]->InvokeEvent(vtkCommand::LeftButtonPressEvent,NULL);
+            [self _invokeMetalSafeInteractorEvent:vtkCommand::LeftButtonPressEvent];
         }
         else if( tool == t3DRotate || tool == tCamera3D)
         {
@@ -4833,7 +4871,7 @@ public:
                 mouseLoc = [self convertPointToBacking: [theEvent locationInWindow]];
                 
                 [self getInteractor]->SetEventInformation((int)mouseLoc.x, (int)mouseLoc.y, controlDown, shiftDown);
-                [self getInteractor]->InvokeEvent(vtkCommand::LeftButtonPressEvent,NULL);
+                [self _invokeMetalSafeInteractorEvent:vtkCommand::LeftButtonPressEvent];
                 
                 if( clipRangeActivated)
                     aCamera->SetClippingRange( 0.0, clippingRangeThickness);
@@ -4854,7 +4892,7 @@ public:
             
             mouseLoc = [self convertPointToBacking: [theEvent locationInWindow]];
             [self getInteractor]->SetEventInformation((int)mouseLoc.x, (int)mouseLoc.y, controlDown, shiftDown);
-            [self getInteractor]->InvokeEvent(vtkCommand::LeftButtonPressEvent,NULL);
+            [self _invokeMetalSafeInteractorEvent:vtkCommand::LeftButtonPressEvent];
         }
         else if( tool == tZoom)
         {
@@ -4871,7 +4909,7 @@ public:
                 
                 mouseLoc = [self convertPointToBacking: [theEvent locationInWindow]];
                 [self getInteractor]->SetEventInformation((int) mouseLoc.x, (int) mouseLoc.y, controlDown, shiftDown);
-                [self getInteractor]->InvokeEvent(vtkCommand::RightButtonPressEvent,NULL);
+                [self _invokeMetalSafeInteractorEvent:vtkCommand::RightButtonPressEvent];
             }
             else
             {
