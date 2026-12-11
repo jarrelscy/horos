@@ -1024,23 +1024,32 @@ public:
         NSRunCriticalAlertPanel( NSLocalizedString(@"GPU Rendering", nil),  NSLocalizedString( @"GPU Rendering requires MacOS 10.7 or higher.", nil), NSLocalizedString( @"OK", nil), nil, nil);
         newEngine = 0;
     }
-    
-    if( newEngine == 1)
-    {
-        unsigned long vramMB = [VTKView VRAMSizeForDisplayID: [[[[[self window] screen] deviceDescription] objectForKey: @"NSScreenNumber"] intValue]];
-        
-        //vramMB /= 1024*1024;
-        
-        if( vramMB <= 512)
-        {
-            //NSRunCriticalAlertPanel(NSLocalizedString(@"GPU Rendering", nil),[NSString stringWithFormat: NSLocalizedString( @"Your graphic board has only %d MB of VRAM. Performances will be very limited with large dataset.", nil), vramMB],NSLocalizedString( @"OK", nil),nil,nil);
-        }
-    }
-    
+
+    BOOL metalSupported = ([HorosMetalContext useMetal3DRenderer] && [HorosMetalContext isMetalAvailable]);
+
     [self willChangeValueForKey: @"engine"];
     engine = newEngine;
     [self didChangeValueForKey: @"engine"];
-    
+
+    if (metalSupported && engine == 1)
+    {
+        if (volume != NULL && volumeMapper == NULL)
+            [self instantiateEngine: 0];
+        if (volume != NULL && volumeMapper != NULL)
+            volume->SetMapper( volumeMapper);
+        if (_metal3DRenderer == nil || !_metal3DRenderer.hasPrimaryVolume)
+            _metalVolumeDirty = YES;
+        _metalTFDirty = YES;
+        [self display];
+        return;
+    }
+
+    if (engine == 0)
+    {
+        [_metal3DRenderer setMetalVisible:NO];
+        [self _ensureCPUData8Ready];
+    }
+
     WaitRendering *www = nil;
     
     if( showWait) www = [[WaitRendering alloc] init: NSLocalizedString( @"Preparing 3D data...", nil)];
@@ -1050,8 +1059,8 @@ public:
     
     switch( engine)
     {
-        case 0: volume->SetMapper( volumeMapper); break;
-        case 1: volume->SetMapper( textureMapper); break;
+        case 0: if (volume) volume->SetMapper( volumeMapper); break;
+        case 1: if (volume) volume->SetMapper( textureMapper); break;
     }
     
     [self display];
@@ -1078,6 +1087,9 @@ public:
     //    double a[ 6];
     //	BOOL validBox = [VRView getCroppingBox: a :volume :croppingBox];
     
+    if (engineID == 1 && [self isMetal3DActive])
+        engineID = 0;
+
     switch( engineID)
     {
         case 0:		// RAY CAST
@@ -2024,6 +2036,8 @@ public:
         blendingTextureMapper = nil;
         blendingVolumeMapper = nil;
 
+        engine = ([HorosMetalContext useMetal3DRenderer] && [HorosMetalContext isMetalAvailable]) ? 1 : 0;
+
         _metal3DRenderer = nil;
         _metal3DBlendingRenderer = nil;
         _metalVolumeDirty = YES;
@@ -2203,7 +2217,12 @@ public:
     }
     
     if( volume && volume->GetMapper() == nil)
-        self.engine = [[NSUserDefaults standardUserDefaults] integerForKey: @"MAPPERMODEVR"];
+    {
+        if ([HorosMetalContext useMetal3DRenderer] && [HorosMetalContext isMetalAvailable])
+            [self setEngine:1 showWait:NO];
+        else
+            self.engine = [[NSUserDefaults standardUserDefaults] integerForKey: @"MAPPERMODEVR"];
+    }
 }
 
 -(NSMutableDictionary*) get3DStateDictionary
@@ -2245,7 +2264,7 @@ public:
 
 - (BOOL)isMetal3DActive
 {
-    if (![HorosMetalContext useMetal3DRenderer] || ![HorosMetalContext isMetalAvailable])
+    if (engine == 0 || ![HorosMetalContext useMetal3DRenderer] || ![HorosMetalContext isMetalAvailable])
         return NO;
 
     if (_metal3DRenderer == nil)
@@ -7125,7 +7144,7 @@ public:
         www = [[WaitRendering alloc] init: NSLocalizedString( @"Preparing 3D data...", nil)];
         [www start];
         
-        if( engine == 1)
+        if( engine == 1 && ![self isMetal3DActive])
         {
             unsigned long memory = [VTKView VRAMSizeForDisplayID: [[[[NSScreen mainScreen] deviceDescription] objectForKey: @"NSScreenNumber"] intValue]] * 1024 * 1024;
             if( 0.9 * memory < dst8.rowBytes * dst8.height)
@@ -7197,7 +7216,7 @@ public:
             volume->SetMapper( volumeMapper);
         
         if( engine == 1)
-            volume->SetMapper( textureMapper);
+            volume->SetMapper( textureMapper ? (vtkAbstractVolumeMapper *)textureMapper : (vtkAbstractVolumeMapper *)volumeMapper);
         
         if( blendingController)
         {
@@ -7853,6 +7872,9 @@ public:
 
 - (void) prepareFullDepthCapture
 {
+    if ([self isMetal3DActive])
+        return;
+
     fullDepthEngineCopy = engine;
     
     if( engine != 0)
